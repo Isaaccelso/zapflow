@@ -1,3 +1,4 @@
+import { observeOperation, internalId } from './observability.mjs';
 import crypto from 'node:crypto';
 import { db, uid } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
@@ -154,7 +155,11 @@ function responseFor(message, cfg, expectedTriggerId) {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function sendAgentesChatMessage({ system, messages, contactId = null, sourceMessageId = null, module = 'general', feature = 'completion', executionId = '', fetchImpl = fetch, signal } = {}) {
+export async function sendAgentesChatMessage(options = {}) {
+  return observeOperation('agentes_chat.send', { provider: 'agentes-chat', contact_id: internalId(options.contactId), execution_id: internalId(options.executionId) }, () => dispatchAgentesChatMessage(options));
+}
+
+async function dispatchAgentesChatMessage({ system, messages, contactId = null, sourceMessageId = null, module = 'general', feature = 'completion', executionId = '', fetchImpl = fetch, signal } = {}) {
   const cfg = readConfig();
   const contactKey = contactId ? String(contactId) : null;
   let thread = contactKey

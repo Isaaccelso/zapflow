@@ -1,3 +1,4 @@
+import { enrich } from './observability.mjs';
 import crypto from 'node:crypto';
 import { db, getSetting, setSetting, uid } from './db.mjs';
 
@@ -334,6 +335,7 @@ export function requireAuthMiddleware(req, res, next) {
     // 2) HttpOnly session cookie
     const user = getSessionUser(req);
     if (!user) {
+      enrich({ auth_stage: 'global_middleware', auth_outcome: 'rejected' });
       return res.status(401).json({
         error: 'Autenticação necessária para acessar este recurso.',
         code: 'AUTH_REQUIRED',

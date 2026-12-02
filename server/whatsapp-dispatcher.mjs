@@ -1,3 +1,4 @@
+import { observeOperation, enrich, recordFailure, providerName, describeError } from './observability.mjs';
 import crypto from 'crypto';
 import { getSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
@@ -18,6 +19,13 @@ export function getActiveWhatsAppProvider() {
 }
 
 export async function sendWhatsAppTextUnified(phone, text) {
+  return observeOperation('whatsapp.send_text', { provider: providerName(getActiveWhatsAppProvider()) }, () => dispatchWhatsAppText(phone, text), result => {
+    const sent = result?.sent ?? result?.sentViaWhatsApp ?? false;
+    return { sent, outcome: sent ? 'success' : 'error', ...(!sent ? { error: describeError(result?.reason, 'WHATSAPP_SEND_FAILED') } : {}) };
+  });
+}
+
+async function dispatchWhatsAppText(phone, text) {
   const digits = cleanDigits(phone);
   if (!digits || !text) return { sent: false, reason: 'Telefone ou mensagem vazios.' };
 
@@ -201,7 +209,9 @@ export function getWhatsAppStatusUnified() {
 export async function refreshWhatsAppStatusUnified() {
   if (getActiveWhatsAppProvider() === 'whatsmiau') {
     const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
-    await refreshWhatsMiauConnectionState(cfg).catch(() => {});
+    await refreshWhatsMiauConnectionState(cfg).catch(error => recordFailure('whatsapp.refresh_state', error));
+    const state = getCachedWhatsMiauConnectionState(cfg);
+    if (state === 'error') enrich({ provider: 'whatsmiau', connection_state: state, error: { code: 'WHATSAPP_CONNECTION_STATE_FAILED' } });
   }
   return getWhatsAppStatusUnified();
 }
@@ -271,17 +281,20 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
       }
       return res.status(200).json({ ok: true });
     } catch (err) {
+      recordFailure('webhook.whatsapp', err);
       return res.status(500).json({ error: err?.message || 'Erro ao processar webhook do WhatsApp.' });
     }
   });
 
   app.post('/api/webhooks/whatsmiau', async (req, res) => {
+    enrich({ operation: 'webhook.receive', provider: 'whatsmiau', auth_stage: 'provider_webhook' });
     try {
       if (getActiveWhatsAppProvider() !== 'whatsmiau') return res.status(200).json({ ok: true, ignored: true });
       const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
       const expected = Buffer.from(`Bearer ${cfg.webhookToken || ''}`);
       const provided = Buffer.from(String(req.headers.authorization || ''));
       if (!cfg.webhookToken || provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+        enrich({ auth_outcome: 'rejected', error: { code: !cfg.webhookToken ? 'WEBHOOK_TOKEN_NOT_CONFIGURED' : !req.headers.authorization ? 'WEBHOOK_TOKEN_MISSING' : 'WEBHOOK_TOKEN_INVALID' } });
         return res.status(401).json({ ok: false, error: 'Token do webhook WhatsMiau inválido.' });
       }
       const body = req.body || {};
@@ -289,6 +302,8 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
       if (event && event !== 'messages.upsert') return res.status(200).json({ ok: true, ignored: true });
 
       const items = Array.isArray(body.data) ? body.data : [body.data || body];
+      let processed = 0;
+      enrich({ auth_outcome: 'accepted', webhook_event: 'messages.upsert', received_count: items.length });
       for (const item of items) {
         const key = item?.key || {};
         const remoteJid = String(key.remoteJid || item?.remoteJid || '');
@@ -311,10 +326,14 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
             text: String(text),
             provider: 'whatsmiau',
           });
+          processed += 1;
+          enrich({ processed_count: processed });
         }
       }
+      enrich({ processed_count: processed, ignored_count: items.length - processed });
       return res.status(200).json({ ok: true, provider: 'whatsmiau' });
     } catch (err) {
+      recordFailure('webhook.whatsmiau', err);
       return res.status(500).json({ error: err?.message || 'Erro ao processar webhook do WhatsMiau.' });
     }
   });

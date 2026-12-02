@@ -1,3 +1,4 @@
+import { enrich, internalId, recordFailure } from './observability.mjs';
 // Entrada única de mensagens do WhatsApp (Baileys/QR e API oficial/webhook).
 // Salva o contato e a mensagem, roda a resposta automática por regras
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
@@ -128,6 +129,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send }) {
   }
 
   const clientMessageId = uid('msg');
+  enrich({ contact_id: internalId(contact.id), inbound_message_id: internalId(clientMessageId), new_contact: isNew });
   db.prepare(
     "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?)"
   ).run(clientMessageId, contact.id, body, JSON.stringify(waId ? { waId } : {}), now);
@@ -138,7 +140,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send }) {
     db.prepare(
       "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'ai', 'Resposta automática', ?, ?, ?)"
     ).run(uid('msg'), contact.id, rule.text, JSON.stringify({ automatica: true, regra: rule.kind }), new Date().toISOString());
-    await send(rule.text).catch(() => {});
+    await send(rule.text).catch(error => recordFailure('whatsapp.auto_reply', error));
     // Boas-vindas não bloqueia a IA; palavra-chave e fora do horário sim.
     if (rule.kind !== 'boas-vindas') return { contactId: contact.id, rule };
   }
@@ -147,7 +149,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send }) {
   const aiCfg = getSetting('ai_config', {});
   if (cfg.aiFallback && aiCfg.autoReply !== false) {
     const reply = await processIncomingMessage(contact.id, body, clientMessageId); // já salva a mensagem da IA
-    if (reply?.replyText) await send(reply.replyText).catch(() => {});
+    if (reply?.replyText) await send(reply.replyText).catch(error => recordFailure('whatsapp.ai_reply', error));
     return { contactId: contact.id, rule, ai: Boolean(reply?.replyText) };
   }
   return { contactId: contact.id, rule };

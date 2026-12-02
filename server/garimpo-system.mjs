@@ -1,3 +1,4 @@
+import { enrich, recordFailure, providerName } from './observability.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -993,6 +994,7 @@ export function registerSystemRoutes(app, deps) {
         message: connected ? `Instância ${instancia} já está conectada.` : 'QR Code solicitado ao WhatsMiau.',
       });
     } catch (err) {
+      recordFailure('whatsapp.connect', err);
       return res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'Não foi possível conectar ao WhatsMiau.' });
     }
   });
@@ -1007,12 +1009,14 @@ export function registerSystemRoutes(app, deps) {
       await configureWhatsMiauWebhook(cfg, webhookUrl, webhookToken);
       return res.json({ ok: true, webhookUrl, message: 'Webhook de mensagens configurado no WhatsMiau.' });
     } catch (err) {
+      recordFailure('whatsapp.configure_webhook', err);
       return res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'Não foi possível configurar o webhook WhatsMiau.' });
     }
   });
 
   app.post('/api/system/connections/:group/:provider/test', async (req, res) => {
     const { group: groupId, provider: providerId } = req.params;
+    enrich({ operation: 'integration.test', provider: providerName(providerId) });
     try {
       if (groupId === 'midia') {
         const {runProviderTest} = await import('./tracking-adapters.mjs');
@@ -1054,6 +1058,7 @@ export function registerSystemRoutes(app, deps) {
       }
       return res.json({ ok: true, message: 'Credenciais salvas e cifradas (AES-256) prontas para uso.' });
     } catch (err) {
+      recordFailure('integration.test', err);
       return res.json({ ok: false, error: err instanceof Error ? err.message : 'Falha no teste de conexão.' });
     }
   });
