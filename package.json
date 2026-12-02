@@ -3,16 +3,19 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
+    "preinstall": "node scripts/check-node.cjs",
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "start": "node --import ./server/instrument.mjs server/index.mjs",
+    "test": "node scripts/run-tests.mjs",
     "test:logging": "node --test scripts/observability.test.mjs"
   },
   "dependencies": {
-    "@sentry/node": "^11.23.0",
-    "@sentry/react": "^11.23.0",
     "@whiskeysockets/baileys": "^6.7.16",
     "@xyflow/react": "^12.6.0",
     "cors": "^2.8.5",
@@ -22,7 +25,9 @@
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "@sentry/node": "^11.23.0",
+    "@sentry/react": "^11.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

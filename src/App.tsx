@@ -78,6 +78,7 @@ import { ConsultChat } from './components/ConsultChat';
 import { AGENT_SKILLS } from './agent-skills';
 import { ProposalsModule } from './components/ProposalsModule';
 import { ConnectionsHub, type SystemSubTab } from './components/ConnectionsHub';
+import { copyToClipboard } from './lib/clipboard';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { OperationsRoom } from './components/OperationsRoom';
 import { PedagioModule } from './components/PedagioModule';
@@ -202,6 +203,7 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingStart, setOnboardingStart] = useState<'perfil' | 'whatsapp'>('perfil');
   const [data, setData] = useState<BootstrapData | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [consultPrompt, setConsultPrompt] = useState('');
   const [selectedContactId, setSelectedContactId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -412,6 +414,10 @@ export default function App() {
 
   const startMicRecording = async () => {
     if (!selectedContactId) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('O microfone só funciona com HTTPS. Acesse o ZapFlow por um domínio com HTTPS (ou pelo próprio computador em 127.0.0.1).');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
@@ -547,6 +553,27 @@ export default function App() {
     );
   }, [tab, agentsSubTab, connSubTab, cashSubTab]);
 
+  // A tela aberta fica na URL (?tab=...): o link pode ser compartilhado e o Voltar do navegador
+  // volta para a tela anterior em vez de sair do app. A 1ª sincronização só corrige a URL.
+  const firstNavSync = useRef(true);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('tab') !== tab) {
+      url.searchParams.set('tab', tab);
+      window.history[firstNavSync.current ? 'replaceState' : 'pushState']({ tab }, '', url);
+    }
+    firstNavSync.current = false;
+  }, [tab]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      setTab(t && NAV_TABS.includes(t as NavTab) ? (t as NavTab) : 'dashboard');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
@@ -584,14 +611,22 @@ export default function App() {
 
   const loadBootstrap = async (daysOverride?: number | unknown) => {
     const d = typeof daysOverride === 'number' ? daysOverride : dashDays;
-    const res = await fetch(`/api/bootstrap?days=${d}`);
-    if (res.status === 401) {
-      setAuthUser(null);
-      setData(null);
+    let json: BootstrapData;
+    try {
+      const res = await fetch(`/api/bootstrap?days=${d}`);
+      if (res.status === 401) {
+        setAuthUser(null);
+        setData(null);
+        return;
+      }
+      if (!res.ok) throw new Error(`o servidor respondeu ${res.status}`);
+      json = await res.json();
+    } catch (err) {
+      // Sem isso, a primeira carga que falha deixa a tela presa em "Abrindo o caderno de operações..."
+      setLoadError(err instanceof Error ? err.message : 'erro de rede');
       return;
     }
-    if (!res.ok) return;
-    const json: BootstrapData = await res.json();
+    setLoadError('');
     setData(json);
     setAiProvider(json.aiConfig.provider || 'openai');
     setAiModel(json.aiConfig.model || 'gpt-5-mini');
@@ -627,10 +662,22 @@ export default function App() {
     });
   }, [dashDays]);
 
+  // Conversa aberta agora: resposta atrasada de outra conversa (troca rápida de contato) é descartada.
+  const openContactRef = useRef(selectedContactId);
+  useEffect(() => {
+    openContactRef.current = selectedContactId;
+  }, [selectedContactId]);
+
   const loadMessages = async (cid: string) => {
     if (!cid) return;
-    const res = await fetch(`/api/contacts/${cid}/messages`);
-    setMessages(await res.json());
+    try {
+      const res = await fetch(`/api/contacts/${cid}/messages`);
+      if (!res.ok) return; // mantém o que já está na tela em vez de quebrar o .map com um objeto de erro
+      const list = await res.json();
+      if (cid === openContactRef.current && Array.isArray(list)) setMessages(list);
+    } catch {
+      // Falha de rede: mantém as mensagens que já estão na tela.
+    }
   };
 
   useEffect(() => {
@@ -754,18 +801,23 @@ export default function App() {
 
   const handleSendMessage = async () => {
     if (!selectedContact || !composerText.trim()) return;
+    const text = composerText;
     setSending(true);
     try {
       const res = await fetch(`/api/contacts/${selectedContact.id}/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: composerText, mode: sendMode }),
+        body: JSON.stringify({ text, mode: sendMode }),
       });
-      const out = await res.json();
-      setComposerText('');
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || `o servidor respondeu ${res.status}`);
+      // Só limpa depois de salvo, e só se a pessoa não começou a digitar outra coisa.
+      setComposerText((cur) => (cur === text ? '' : cur));
       await Promise.all([loadMessages(selectedContact.id), loadBootstrap()]);
       if (out.simulated) showToast(`Respondido por ${out.aiReply?.agentName || 'Agente IA'}`);
       else showToast(out.sentViaWhatsApp ? 'Mensagem enviada no WhatsApp' : 'Salvo na conversa (ligue o QR para envio real)');
+    } catch (err) {
+      showToast(`Não foi possível enviar (${err instanceof Error ? err.message : 'erro de rede'}). O texto continua no campo.`);
     } finally {
       setSending(false);
     }
@@ -844,9 +896,9 @@ export default function App() {
     showToast(`Pedido movido para ${label}`);
   };
 
-  const copyText = (txt: string, label: string) => {
-    navigator.clipboard.writeText(txt);
-    showToast(`${label} copiado`);
+  const copyText = async (txt: string, label: string) => {
+    const ok = await copyToClipboard(txt);
+    showToast(ok ? `${label} copiado` : 'Não foi possível copiar');
   };
 
   if (!authChecked) {
@@ -882,7 +934,16 @@ export default function App() {
   if (!data) {
     return (
       <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: 'var(--tinta-2)' }}>
-        Abrindo o caderno de operações...
+        {loadError ? (
+          <div role="alert" style={{ display: 'grid', gap: 12, justifyItems: 'center', textAlign: 'center' }}>
+            <span>Não foi possível carregar os dados ({loadError}).</span>
+            <button className="btn btn-acao" type="button" onClick={() => { setLoadError(''); loadBootstrap(); }}>
+              Tentar de novo
+            </button>
+          </div>
+        ) : (
+          'Abrindo o caderno de operações...'
+        )}
       </div>
     );
   }
@@ -1836,7 +1897,14 @@ export default function App() {
                                 )}
                                 <span className="msg-foot">
                                   {hhmm}
-                                  {!isClient && (auto ? <Check size={14} /> : <CheckCheck size={14} className="wa-check" />)}
+                                  {!isClient &&
+                                    ((m.meta as any)?.sent ?? (m.meta as any)?.sentViaWhatsApp) === false ? (
+                                    <span className="msg-nao-enviada" title={(m.meta as any)?.reason || 'Não enviada pelo WhatsApp.'}>
+                                      <AlertTriangle size={13} aria-hidden="true" /> não enviada
+                                    </span>
+                                  ) : (
+                                    !isClient && (auto ? <Check size={14} aria-label="enviada" /> : <CheckCheck size={14} className="wa-check" aria-label="enviada" />)
+                                  )}
                                 </span>
                               </div>
                             </div>
