@@ -815,7 +815,8 @@ export default function App() {
       setComposerText((cur) => (cur === text ? '' : cur));
       await Promise.all([loadMessages(selectedContact.id), loadBootstrap()]);
       if (out.simulated) showToast(`Respondido por ${out.aiReply?.agentName || 'Agente IA'}`);
-      else showToast(out.sentViaWhatsApp ? 'Mensagem enviada no WhatsApp' : 'Salvo na conversa (ligue o QR para envio real)');
+      else if (out.sent ?? out.sentViaWhatsApp) showToast('Mensagem enviada no WhatsApp');
+      else showToast(`Falha no envio: ${out.reason || 'mensagem salva somente na conversa local'}`);
     } catch (err) {
       showToast(`Não foi possível enviar (${err instanceof Error ? err.message : 'erro de rede'}). O texto continua no campo.`);
     } finally {
