@@ -42,7 +42,7 @@ O ZapFlow é grátis. O pedágio não custa nada, só faz isso aqui antes de ins
 ## Instalação rápida
 
 ```bash
-git clone https://github.com/Isaaccelso/zapflow.git
+git clone https://github.com/matheusmongarde/zapflow.git
 cd zapflow
 docker build -t zapflow .
 docker run -d --name zapflow --restart unless-stopped -p 4180:4180 -v zapflow-data:/app/data zapflow
@@ -131,7 +131,7 @@ O financeiro separa valores recebidos, faturados, em aberto e despesas pagas. O 
 ## Instalação e execução
 
 ```bash
-git clone https://github.com/Isaaccelso/zapflow.git
+git clone https://github.com/matheusmongarde/zapflow.git
 cd zapflow
 npm install
 npm run build
@@ -144,7 +144,7 @@ Abra <http://127.0.0.1:4180>.
 
 O repositório inclui um `Dockerfile`; Dokploy e plataformas compatíveis podem criar o serviço diretamente da URL do GitHub, sem configuração Compose Raw.
 
-**No Dokploy:** crie um projeto e um serviço do tipo **Application**, selecione **GitHub** como fonte e informe `https://github.com/Isaaccelso/zapflow`. Use a raiz do repositório como diretório de build. O Dokploy detecta o `Dockerfile` automaticamente. Configure a porta do container como `4180` e associe o domínio com HTTPS pelo proxy da plataforma.
+**No Dokploy:** crie um projeto e um serviço do tipo **Application**, selecione **GitHub** como fonte e informe `https://github.com/matheusmongarde/zapflow`. Use a raiz do repositório como diretório de build. O Dokploy detecta o `Dockerfile` automaticamente. Configure a porta do container como `4180` e associe o domínio com HTTPS pelo proxy da plataforma.
 
 Adicione um volume persistente com destino **`/app/data`**. Esse caminho é obrigatório para manter o banco SQLite (`crm.sqlite` e arquivos WAL), a chave de criptografia, as credenciais do WhatsApp, as configurações, uploads e áudios durante novos deploys. A imagem cria a pasta para o usuário sem privilégios `node` (UID 1000); em bind mounts, conceda a esse UID permissão de leitura e escrita. Não monte um volume em `/app` ou `/app/server`, pois isso oculta os arquivos da aplicação.
 
