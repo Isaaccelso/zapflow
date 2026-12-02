@@ -6,6 +6,24 @@ import makeWASocket, { DisconnectReason, useMultiFileAuthState, fetchLatestBaile
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { handleInboundMessage } from './inbound.mjs';
+import { db } from './db.mjs';
+
+// Conversa @lid sem o número real (senderPn): o contato fica com os dígitos do LID e a resposta
+// tem que ir para o JID @lid, não para "<dígitos>@s.whatsapp.net" (que é outro número ou nenhum).
+db.exec('CREATE TABLE IF NOT EXISTS wa_jids (phone TEXT PRIMARY KEY, jid TEXT NOT NULL, updated_at TEXT NOT NULL)');
+
+export function rememberJid(phone, jid) {
+  db.prepare('INSERT INTO wa_jids (phone, jid, updated_at) VALUES (?, ?, ?) ON CONFLICT(phone) DO UPDATE SET jid = excluded.jid, updated_at = excluded.updated_at').run(
+    phone,
+    jid,
+    new Date().toISOString()
+  );
+}
+
+export function jidForPhone(phone) {
+  const clean = String(phone || '').replace(/\D/g, '');
+  return db.prepare('SELECT jid FROM wa_jids WHERE phone = ?').get(clean)?.jid || `${clean}@s.whatsapp.net`;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const AUTH_DIR = path.resolve(__dirname, '..', 'data', 'baileys-auth');
@@ -116,6 +134,7 @@ export async function connectWhatsApp() {
         // Contas novas chegam como @lid: o número real vem em senderPn.
         const pnJid = remoteJid.endsWith('@lid') ? m.key.senderPn || remoteJid : remoteJid;
         const phone = pnJid.replace(/[:@].+$/, '');
+        if (pnJid.endsWith('@lid')) rememberJid(phone, remoteJid);
         try {
           await observeOperation('baileys.inbound', { provider: 'baileys' }, () => handleInboundMessage({
             phone,
@@ -125,9 +144,10 @@ export async function connectWhatsApp() {
             send: async (text) => {
               if (!sock || status !== 'connected') {
                 recordFailure('baileys.auto_reply', 'WhatsApp não conectado');
-                return;
+                return { sent: false, reason: 'WhatsApp não conectado (salvo na inbox local).' };
               }
               await observeOperation('whatsapp.send_text', { provider: 'baileys' }, () => sock.sendMessage(remoteJid, { text }));
+              return { sent: true };
             },
           }));
         } catch {
@@ -142,6 +162,16 @@ export async function connectWhatsApp() {
   }
 
   return getWhatsAppStatus();
+}
+
+// Ao subir o servidor: se há sessão do QR salva, reconecta sem precisar clicar em "Conectar".
+export function hasSavedSession() {
+  return fs.existsSync(path.join(AUTH_DIR, 'creds.json'));
+}
+
+export async function resumeSavedSession() {
+  if (!hasSavedSession()) return getWhatsAppStatus();
+  return connectWhatsApp();
 }
 
 export async function disconnectWhatsApp(wipeSession = false) {
@@ -168,7 +198,7 @@ export async function sendWhatsAppText(phone, text) {
     return { sentViaWhatsApp: false, reason: 'WhatsApp não conectado (salvo na inbox local).' };
   }
   try {
-    await sock.sendMessage(`${clean}@s.whatsapp.net`, { text });
+    await sock.sendMessage(jidForPhone(clean), { text });
     return { sentViaWhatsApp: true };
   } catch (err) {
     return { sentViaWhatsApp: false, reason: err.message };
@@ -186,7 +216,7 @@ async function dispatchAudio(phone, filePath) {
   }
   try {
     const buf = fs.readFileSync(filePath);
-    await sock.sendMessage(`${clean}@s.whatsapp.net`, {
+    await sock.sendMessage(jidForPhone(clean), {
       audio: buf,
       mimetype: 'audio/mpeg',
       ptt: true,

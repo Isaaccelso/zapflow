@@ -9,7 +9,7 @@
 Atendimento, funil, Pix, agenda e agentes de IA no mesmo lugar, sem mensalidade.
 
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-22c55e?style=flat-square)](./LICENSE)
-[![Node 20+](https://img.shields.io/badge/node-20%2B-3b82f6?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node 22.13+](https://img.shields.io/badge/node-22.13%2B-3b82f6?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![React 19](https://img.shields.io/badge/react-19-4f46e5?style=flat-square&logo=react&logoColor=white)](https://react.dev)
 [![WhatsApp](https://img.shields.io/badge/WhatsApp-QR%20%2B%20API%20oficial-25D366?style=flat-square&logo=whatsapp&logoColor=white)](#whatsapp)
 [![Open source](https://img.shields.io/badge/open%20source-0800-d8f852?style=flat-square)](#)
@@ -41,14 +41,34 @@ O ZapFlow é grátis. O pedágio não custa nada, só faz isso aqui antes de ins
 
 ## Instalação rápida
 
+**Mac ou Linux:**
+
 ```bash
-git clone https://github.com/matheusmongarde/zapflow.git
+git clone https://github.com/Isaaccelso/zapflow.git
 cd zapflow
-docker build -t zapflow .
-docker run -d --name zapflow --restart unless-stopped -p 4180:4180 -v zapflow-data:/app/data zapflow
+./instalar.sh
+npm start
 ```
 
-Abra <http://127.0.0.1:4180> e siga o onboarding. O volume `zapflow-data` preserva banco, configurações, chave local, sessão do WhatsApp, mídia e áudios ao atualizar ou recriar o container. Detalhes em [Instalação e execução](#instalação-e-execução).
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/Isaaccelso/zapflow.git
+cd zapflow
+powershell -ExecutionPolicy Bypass -File instalar.ps1
+npm start
+```
+
+Abra <http://127.0.0.1:4180> e siga o onboarding.
+
+O instalador confere o Node.js antes de tudo: se não tiver, instala; se for antigo, atualiza. Se algo der errado, ele diz o que foi e como resolver. Prefere Docker? Veja [Docker e Dokploy](#docker-e-dokploy).
+
+## Atualizações
+
+- **02/12/2026 · Auditoria de bugs e segurança.** Webhook do WhatsApp com token (⚠️ quem usa gateway precisa trocar a URL, veja [WhatsApp](#whatsapp)), token de integração que só vale na `/api/v1`, CORS só da própria origem, XSS na Consulta, Pix com txid único e chave normalizada, pagamento acima do saldo bloqueado, estoque certo ao mudar quantidade ou reabrir pedido, "hoje" e agenda no fuso configurado, mensagem repetida ignorada, QR que reconecta sozinho ao reiniciar, WAHA recebendo mensagens, resposta que não saiu marcada como "não enviada" e `npm test` rodando no GitHub. Os achados vieram da auditoria do [@WalissonVinicius](https://github.com/WalissonVinicius) (PRs #2 a #41). Valeu, Walisson!
+- **02/12/2026 · Rodando no servidor.** Botões de copiar (Pix, links, redirect do Google) agora funcionam mesmo abrindo por `http://IP:4180`, o microfone explica quando falta HTTPS, o limite de login não é mais driblado com cabeçalho falso e a imagem Docker importa relatório em PDF. Veja [Num servidor (VPS), use um domínio com HTTPS](#num-servidor-vps-use-um-domínio-com-https).
+- **02/12/2026 · Docker e Dokploy.** O ZapFlow agora sobe com um comando no Docker, ou direto do GitHub no Dokploy, com os dados num volume. A ideia e a primeira versão vieram do [@Isaaccelso](https://github.com/Isaaccelso) no [PR #1](https://github.com/matheusmongarde/zapflow/pull/1). Valeu, Isaac!
+- **02/12/2026 · Instalador.** `instalar.sh` (Mac/Linux) e `instalar.ps1` (Windows) instalam ou atualizam o Node.js sozinhos. E o `npm install` agora avisa com clareza quando o Node é antigo demais.
 
 ## Sobre
 
@@ -80,6 +100,10 @@ As principais opções de conexão em **Configurações → Conexões**:
 | **API oficial (Meta Cloud API)** | Envio via `graph.facebook.com/v21.0/{phone-number-id}/messages`. Webhook em `/api/whatsapp/webhook` (verificação `hub.verify_token` + assinatura `X-Hub-Signature-256` conferida sobre o corpo cru). | Operação com número verificado. |
 
 > ⚠️ **Baileys não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
+
+O mesmo webhook aceita payloads de Evolution, Z-API, UAZAPI e WAHA.
+
+> 🔐 **O webhook tem token.** Sem a assinatura da Meta, a mensagem só entra se vier com o token secreto (`?token=zwh_...` na URL ou no header `X-ZapFlow-Token`). Copie a URL completa em **Conexões → WhatsApp** e cadastre no seu gateway. **Se você já usava Evolution, Z-API, UAZAPI ou WAHA, troque a URL cadastrada pela nova**, senão as mensagens param de chegar.
 
 Os webhooks do CRM aceitam Evolution, Z-API, UAZAPI e WAHA. Para WhatsMiau, use o botão **Configurar webhook**; o ZapFlow gera e guarda um token cifrado. O endereço público do CRM precisa usar HTTPS, exigido pelo WhatsMiau para enviar cabeçalhos personalizados.
 
@@ -125,46 +149,68 @@ O financeiro separa valores recebidos, faturados, em aberto e despesas pagas. O 
 
 ## Requisitos
 
-- Node.js 20 ou superior.
-- npm.
+- Node.js 22.13 ou superior (recomendado: a versão LTS). O `instalar.sh` / `instalar.ps1` cuida disso para você.
+- npm (vem junto com o Node).
 - Para usar integrações externas, as credenciais e contas correspondentes configuradas em **Configurações → Conexões**.
 
 ## Instalação e execução
 
+Com o instalador (confere e atualiza o Node, instala as dependências e gera a interface):
+
 ```bash
-git clone https://github.com/matheusmongarde/zapflow.git
+git clone https://github.com/Isaaccelso/zapflow.git
 cd zapflow
-npm install
+./instalar.sh        # no Windows: powershell -ExecutionPolicy Bypass -File instalar.ps1
+npm start
+```
+
+Ou na mão, se você já tem o Node 22.13+:
+
+```bash
+npm ci
 npm run build
 npm start
 ```
 
-Abra <http://127.0.0.1:4180>.
+Abra <http://127.0.0.1:4180>. Se o Node for antigo, o `npm ci` para e explica como atualizar.
 
 ### Docker e Dokploy
 
-O repositório inclui um `Dockerfile`; Dokploy e plataformas compatíveis podem criar o serviço diretamente da URL do GitHub, sem configuração Compose Raw.
-
-**No Dokploy:** crie um projeto e um serviço do tipo **Application**, selecione **GitHub** como fonte e informe `https://github.com/matheusmongarde/zapflow`. Use a raiz do repositório como diretório de build. O Dokploy detecta o `Dockerfile` automaticamente. Configure a porta do container como `4180` e associe o domínio com HTTPS pelo proxy da plataforma.
-
-Adicione um volume persistente com destino **`/app/data`**. Esse caminho é obrigatório para manter o banco SQLite (`crm.sqlite` e arquivos WAL), a chave de criptografia, as credenciais do WhatsApp, as configurações, uploads e áudios durante novos deploys. A imagem cria a pasta para o usuário sem privilégios `node` (UID 1000); em bind mounts, conceda a esse UID permissão de leitura e escrita. Não monte um volume em `/app` ou `/app/server`, pois isso oculta os arquivos da aplicação.
-
-O container escuta em `0.0.0.0:4180`, roda como usuário não-root e inclui uma verificação de saúde TCP. Não publique diretamente a porta em uma rede não confiável: use o proxy HTTPS do Dokploy e mantenha os endpoints administrativos protegidos pela autenticação do ZapFlow. Faça backup do volume `/app/data` antes de atualizar a imagem. Para atualizar, faça redeploy/pull da imagem mais recente mantendo o mesmo volume; não remova o volume ao excluir ou recriar o serviço.
-
-Para executar localmente com Docker:
+O repositório tem um `Dockerfile` (contribuição do [@Isaaccelso](https://github.com/Isaaccelso)). A imagem é montada e testada automaticamente no GitHub a cada atualização.
 
 ```bash
 docker build -t zapflow .
 docker run -d --name zapflow --restart unless-stopped -p 4180:4180 -v zapflow-data:/app/data zapflow
 ```
 
-Abra <http://127.0.0.1:4180>. Para parar e iniciar novamente, use `docker stop zapflow` e `docker start zapflow`; os dados permanecem no volume `zapflow-data`.
+Abra <http://127.0.0.1:4180>. Para parar e iniciar de novo: `docker stop zapflow` e `docker start zapflow`. Os dados continuam no volume `zapflow-data`.
+
+**No Dokploy:** crie um serviço do tipo **Application**, escolha **GitHub** como fonte e informe `https://github.com/Isaaccelso/zapflow`. O Dokploy acha o `Dockerfile` sozinho. Coloque a porta do container `4180`, ligue um domínio com HTTPS pelo proxy da plataforma e adicione um volume persistente com destino **`/app/data`**.
+
+- **`/app/data` é obrigatório:** é ali que ficam o banco (`crm.sqlite`), a chave de criptografia, a sessão do WhatsApp, configurações, uploads e áudios. Sem o volume, tudo some a cada deploy.
+- **Crie sua conta logo depois do deploy.** Até existir a conta admin, quem abrir a URL primeiro consegue criá-la.
+- O container roda sem root (usuário `node`, UID 1000). Em bind mount, dê permissão de escrita para esse UID. Não monte volume em `/app` nem em `/app/server`.
+- Faça backup de `/app/data` antes de atualizar. Para atualizar, faça o redeploy mantendo o mesmo volume.
 
 O servidor usa `HOST=0.0.0.0` por padrão e a porta `4180`. Para alterar:
 
 ```bash
 HOST=0.0.0.0 PORT=4180 npm start
 ```
+
+### Num servidor (VPS), use um domínio com HTTPS
+
+Abrir o ZapFlow por `http://IP-do-servidor:4180` funciona para dar uma olhada, mas o navegador bloqueia algumas coisas fora do HTTPS:
+
+| Recurso | Por `http://IP:4180` | Por `https://seu-dominio` |
+| --- | --- | --- |
+| Gravar áudio pelo microfone | ❌ o navegador não libera o microfone | ✅ |
+| Google Agenda e Meet | ❌ o Google só aceita redirect em HTTPS (ou `127.0.0.1`) | ✅ cadastre `https://seu-dominio/api/integrations/google-calendar/callback` |
+| Webhook da API oficial da Meta | ❌ a Meta exige HTTPS | ✅ `https://seu-dominio/api/whatsapp/webhook` |
+| Rastreamento em sites externos | ❌ | ✅ |
+| WhatsApp por QR, CRM, IA, Pix | ✅ | ✅ |
+
+Coloque um proxy com HTTPS na frente: o do Dokploy ou Coolify, Caddy (`seu-dominio { reverse_proxy 127.0.0.1:4180 }`) ou Nginx com Let's Encrypt. O ZapFlow lê o `X-Forwarded-Proto` e o `X-Forwarded-For` do proxy quando ele está na mesma máquina ou na rede privada (Docker, Dokploy). Se o seu proxy estiver em outro endereço, informe-o em `TRUST_PROXY` (IP, faixa ou número de saltos).
 
 ### Desenvolvimento
 
@@ -213,18 +259,13 @@ O WhatsApp precisa ser pareado com a sessão local. As credenciais OAuth e de pr
 | `npm run build` | Gera a interface de produção em `dist/`. |
 | `npm run typecheck` | Verifica os tipos TypeScript sem emitir arquivos. |
 | `npm start` | Inicia o servidor Express e serve a aplicação. |
+| `npm test` | Roda todos os `scripts/test-*.mjs`, cada um isolado e com o banco em memória. |
 
-Os testes de regressão existentes são scripts independentes em `scripts/` e devem ser executados com Node, por exemplo:
+Os testes de regressão são scripts independentes em `scripts/`. Para rodar um só:
 
 ```bash
 NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-finance-3.0.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-tracking-3.0.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-catalog-3.0.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-final-polish-01.mjs
-NODE_ENV=test ZAPFLOW_TEST_MEMORY=1 node scripts/test-final-polish-03.mjs
 ```
-
-Os scripts de teste mais recentes usam uma base em memória quando executados com a configuração de teste prevista no próprio script. Não há comando `npm test` declarado no momento.
 
 ## Estrutura do projeto
 

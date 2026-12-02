@@ -1,4 +1,5 @@
 import { enrich, recordFailure, recordOperation, internalId, summarizeResult, providerName } from './observability.mjs';
+import crypto from 'node:crypto';
 import { db, getSetting, uid } from './db.mjs';
 import { generateProposalForContact } from './ai.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
@@ -92,12 +93,14 @@ export const MCP_TOOLS = [
 ];
 
 export async function handleMcpRequest(req, res) {
-  const token = getSetting('mcp_token', '');
+  const token = String(getSetting('mcp_token', '') || '');
   const auth = String(req.headers.authorization || '');
-  const queryToken = String(req.query.token || '');
-  const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : queryToken;
+  // Só pelo header: token na URL (?token=) fica gravado em log de proxy e no histórico.
+  const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const valid =
+    token && Buffer.byteLength(provided) === Buffer.byteLength(token) && crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(token));
 
-  if (!token || provided !== token) {
+  if (!valid) {
     enrich({ auth_outcome: 'rejected', auth_stage: 'mcp_token', error: { code: !token ? 'MCP_TOKEN_NOT_CONFIGURED' : !provided ? 'MCP_TOKEN_MISSING' : 'MCP_TOKEN_INVALID' } });
     return res.status(401).json({
       jsonrpc: '2.0',

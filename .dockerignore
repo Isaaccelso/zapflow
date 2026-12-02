@@ -1,6 +1,7 @@
 .git
 .github
 .gitignore
+.DS_Store
 .env
 .env.*
 !.env.example
@@ -11,5 +12,6 @@ npm-debug.log*
 README*
 docs
 scripts
+!scripts/check-node.cjs
 *.sqlite
 *.sqlite-*
