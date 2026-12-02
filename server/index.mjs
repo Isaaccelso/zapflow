@@ -54,6 +54,24 @@ const PORT = Number(process.env.PORT || 4180);
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  const isApiRequest = req.path.startsWith('/api/') || req.path === '/mcp';
+  if (!isApiRequest) return next();
+
+  const startedAt = process.hrtime.bigint();
+  res.on('finish', () => {
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
+    console.log(JSON.stringify({
+      level: 'info',
+      type: 'http_request',
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      durationMs: Math.round(durationMs),
+    }));
+  });
+  next();
+});
 app.use(securityHeadersMiddleware);
 app.use(strictCorsMiddleware);
 const captureTrackingBody = (req, _res, buffer) => {
