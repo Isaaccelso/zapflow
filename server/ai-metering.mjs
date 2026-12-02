@@ -1,3 +1,4 @@
+import { recordOperation, describeError, internalId, providerName } from './observability.mjs';
 /**
  * ZapFlow Financeiro 3.0 — AI Usage Metering, Precificação Versionada,
  * Controle de Contexto/Desperdício, Rentabilidade de Agentes e Orçamentos.
@@ -728,6 +729,8 @@ export function releaseBudgetReservation(id) {
 }
 
 export function recordAiUsage(ev = {}) {
+  const failed = Boolean(ev.status && ev.status !== 'ok');
+  recordOperation({ operation: 'ai.completion', provider: providerName(ev.provider), execution_id: internalId(ev.executionId), contact_id: internalId(ev.contactId), agent_id: internalId(ev.agentId), model: typeof ev.usedModel === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9./:_-]{0,100}$/.test(ev.usedModel) ? ev.usedModel : undefined, input_tokens: Number(ev.inputTokens) || 0, output_tokens: Number(ev.outputTokens) || 0, duration_ms: Number(ev.latencyMs) || 0, retry_count: Number(ev.retryCount) || 0, outcome: failed ? 'error' : 'success', ...(failed ? { error: describeError(ev.errorMessage, ev.status === 'blocked_budget' ? 'BUDGET_BLOCKED' : 'AI_COMPLETION_FAILED') } : {}) });
   const executionId = ev.executionId || ev.execution_id || uid('aiexec');
   const existing = db.prepare('SELECT id FROM ai_usage_events WHERE execution_id = ?').get(executionId);
   if (existing) {

@@ -1,3 +1,4 @@
+import { enrich, recordFailure, internalId } from './observability.mjs';
 import { db, getSetting, uid } from './db.mjs';
 import { generateProposalForContact } from './ai.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
@@ -104,6 +105,7 @@ export async function handleMcpRequest(req, res) {
   }
 
   const { id = null, method, params = {} } = req.body || {};
+  enrich({ rpc_method: ['initialize','tools/list','tools/call','ping','notifications/initialized'].includes(method) ? method : 'other' });
 
   if (method === 'initialize') {
     return res.json({
@@ -124,6 +126,7 @@ export async function handleMcpRequest(req, res) {
   if (method === 'tools/call') {
     const toolName = params.name;
     const args = params.arguments || {};
+    enrich({ mcp_tool: MCP_TOOLS.some(tool => tool.name === toolName) ? toolName : 'unknown', contact_id: internalId(args.contact_id) });
     try {
       let result;
       if (toolName === 'list_contacts') {
@@ -184,12 +187,14 @@ export async function handleMcpRequest(req, res) {
         throw new Error(`Ferramenta MCP desconhecida: ${toolName}`);
       }
 
+      if (result?.ok === false || result?.sent === false || result?.sentViaWhatsApp === false) recordFailure('mcp.tool', result.error || result.reason, 'MCP_TOOL_FAILED');
       return res.json({
         jsonrpc: '2.0',
         id,
         result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] },
       });
     } catch (err) {
+      recordFailure('mcp.tool', err);
       return res.json({
         jsonrpc: '2.0',
         id,

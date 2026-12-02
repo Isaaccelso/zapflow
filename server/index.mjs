@@ -1,3 +1,4 @@
+import { logger, wideEventMiddleware, enrich, recordFailure, internalId } from './observability.mjs';
 import express from 'express';
 import * as Sentry from '@sentry/node';
 import crypto from 'node:crypto';
@@ -57,24 +58,7 @@ const PORT = Number(process.env.PORT || 4180);
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use((req, res, next) => {
-  const isApiRequest = req.path.startsWith('/api/') || req.path === '/mcp';
-  if (!isApiRequest) return next();
-
-  const startedAt = process.hrtime.bigint();
-  res.on('finish', () => {
-    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
-    console.log(JSON.stringify({
-      level: 'info',
-      type: 'http_request',
-      method: req.method,
-      path: req.path,
-      status: res.statusCode,
-      durationMs: Math.round(durationMs),
-    }));
-  });
-  next();
-});
+app.use(wideEventMiddleware);
 app.use(securityHeadersMiddleware);
 app.use(strictCorsMiddleware);
 const captureTrackingBody = (req, _res, buffer) => {
@@ -1043,6 +1027,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
   if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
   const text = String(req.body?.text || '').trim();
   const mode = req.body?.mode || 'human'; // 'human' | 'simulate_client'
+  enrich({ contact_id: internalId(contact.id), operation: 'contact.message.send', mode: mode === 'simulate_client' ? 'simulate_client' : 'human' });
   if (!text) return res.status(400).json({ error: 'Mensagem vazia' });
 
   const now = new Date().toISOString();
@@ -1062,6 +1047,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
     mid, contact.id, 'human', 'Você', text, JSON.stringify(wa), now
   );
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
+  enrich({ message_id: internalId(mid) });
   res.json({ ok: true, messageId: mid, ...wa });
 });
 
@@ -1412,7 +1398,7 @@ app.post('/api/orders', (req, res) => {
     }
   }
   const savedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-  try { syncOrderToFinance(savedOrder); } catch {}
+  try { syncOrderToFinance(savedOrder); } catch (error) { recordFailure('finance.sync_order', error); }
   recordKanbanHistory({
     board: 'operational',
     entityId: id,
@@ -1482,7 +1468,7 @@ app.post('/api/expenses', (req, res) => {
     id, title.trim(), category, Number(amount) || 0, now
   );
   const savedExp = db.prepare('SELECT * FROM expenses WHERE id = ?').get(id);
-  try { syncLegacyExpenseToFinance(savedExp); } catch {}
+  try { syncLegacyExpenseToFinance(savedExp); } catch (error) { recordFailure('finance.sync_expense', error); }
   res.json(savedExp);
 });
 
@@ -1606,20 +1592,20 @@ if (fs.existsSync(DIST_DIR)) {
 }
 Sentry.setupExpressErrorHandler(app);
 app.use('/api', (error, _req, res, _next) => {
-  console.error('[ZapFlow API]', error.message);
+  recordFailure('http.handler', error);
   res.status(error.status || 500).json({ error: error.status === 400 ? 'Dados inválidos na solicitação.' : 'Não foi possível salvar. Consulte o terminal do servidor.' });
 });
 
 const HOST = process.env.HOST || '0.0.0.0';
 app.listen(PORT, HOST, () => {
-  console.log(`[ZapFlow OS] rodando em http://127.0.0.1:${PORT} (bind ${HOST})`);
-  console.log(`[ZapFlow OS] MCP server em http://127.0.0.1:${PORT}/mcp`);
+  logger.info({ event: 'system.started', port: PORT, host: HOST, mcp_path: '/mcp', outcome: 'success' });
 });
 
 // Aponte o proxy HTTPS público somente para esta porta opcional.
 if (process.env.TRACKING_PUBLIC_PORT) {
   const collector = express();
   collector.disable('x-powered-by');
+  collector.use(wideEventMiddleware);
   collector.use((req, res, next) => {
     const read = req.method === 'GET' && (req.path === '/t/sdk.js' || /^\/r\/[a-zA-Z0-9_-]+$/.test(req.path));
     const collect = ['POST', 'OPTIONS'].includes(req.method) && req.path === '/t/collect';

@@ -1,3 +1,4 @@
+import { recordOperation, recordFailure, observeOperation, describeError } from './observability.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +73,7 @@ export async function connectWhatsApp() {
         reconnectTries = 0;
         qrDataUrl = null;
         lastError = null;
+        recordOperation({ operation: 'baileys.connection', outcome: 'success', state: 'connected' });
         connectedUser = {
           id: sock?.user?.id || '',
           name: sock?.user?.name || 'WhatsApp Conectado',
@@ -80,6 +82,7 @@ export async function connectWhatsApp() {
       if (connection === 'close') {
         const code = lastDisconnect?.error?.output?.statusCode;
         const shouldReconnect = code !== DisconnectReason.loggedOut;
+        recordOperation({ operation: 'baileys.connection', outcome: code === DisconnectReason.restartRequired || manualStop ? 'success' : 'error', state: 'disconnected', disconnect_code: Number.isInteger(code) ? code : undefined, reconnect: shouldReconnect && !manualStop });
         status = 'disconnected';
         qrDataUrl = null;
         connectedUser = null;
@@ -91,7 +94,7 @@ export async function connectWhatsApp() {
           lastError = code === DisconnectReason.restartRequired ? null : `Conexão interrompida (código ${code || 'desconhecido'}). Reconectando…`;
           reconnectTries += 1;
           const wait = Math.min(30_000, 1000 * 2 ** Math.min(reconnectTries, 5));
-          setTimeout(() => connectWhatsApp().catch(() => {}), code === DisconnectReason.restartRequired ? 500 : wait);
+          setTimeout(() => connectWhatsApp().catch(error => recordFailure('baileys.reconnect', error)), code === DisconnectReason.restartRequired ? 500 : wait);
         }
       }
     });
@@ -124,11 +127,12 @@ export async function connectWhatsApp() {
             },
           });
         } catch (err) {
-          console.error('[baileys] erro ao processar mensagem:', err?.message || err);
+          recordFailure('baileys.inbound', err);
         }
       }
     });
   } catch (err) {
+    recordFailure('baileys.connect', err);
     status = 'disconnected';
     lastError = err.message;
   }
@@ -168,6 +172,10 @@ export async function sendWhatsAppText(phone, text) {
 }
 
 export async function sendWhatsAppAudio(phone, filePath) {
+  return observeOperation('whatsapp.send_audio', { provider: 'baileys' }, () => dispatchAudio(phone, filePath), result => ({ sent: result.sentViaWhatsApp, outcome: result.sentViaWhatsApp ? 'success' : 'error', ...(!result.sentViaWhatsApp ? { error: describeError(result.reason, 'WHATSAPP_AUDIO_FAILED') } : {}) }));
+}
+
+async function dispatchAudio(phone, filePath) {
   const clean = String(phone || '').replace(/\D/g, '');
   if (!sock || status !== 'connected') {
     return { sentViaWhatsApp: false, reason: 'WhatsApp não conectado (áudio salvo na conversa local).' };
