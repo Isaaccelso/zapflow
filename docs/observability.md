@@ -23,3 +23,5 @@ Eventos HTTP trazem request_id (também no header X-Request-ID), path normalizad
 Procure por outcome=error, error.code, request_id, contact_id, provider ou mcp_tool no Dokploy. AUTH_REQUIRED + auth_stage=global_middleware indica rejeição anterior ao handler do webhook. Este PR não altera permissões de autenticação nem semântica de envio de mensagens.
 
 Teste de regressão: npm run test:logging. Validar também em staging com envio WhatsApp, webhook inválido, erro MCP e teste de provedor.
+
+As chamadas WhatsMiau propagam X-Request-ID e preservam o status HTTP externo sem gravar a URL, o corpo ou os headers do provedor. Ações assíncronas do Baileys possuem evento canônico próprio.

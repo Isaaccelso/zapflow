@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import express from 'express';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +25,9 @@ test('wide events retain failures with HTTP 200, suppress polling and correlate 
       if (!response.headers.get('x-request-id')) throw Error('missing request ID');
       await response.text();
     }
+    await observeOperation('background.test', { provider: 'baileys' }, async () => {
+      await observeOperation('nested.failure', {}, async () => { throw new Error('secret-value'); }).catch(() => {});
+    });
     server.close();
   `;
   const cwd = fileURLToPath(new URL('..', import.meta.url));
@@ -36,12 +38,14 @@ test('wide events retain failures with HTTP 200, suppress polling and correlate 
   const exit = await new Promise(resolve => child.on('close', resolve));
   assert.equal(exit, 0, errors);
   const logs = output.trim().split('\n').map(JSON.parse);
-  assert.equal(logs.length, 3);
+  assert.equal(logs.length, 4);
   assert.ok(logs.every(log => log.level === 'error' && log.request_id && log.service === 'zapflow'));
   assert.equal(logs[0].status_code, 200);
   assert.equal(logs[0].operations[0].error.code, 'UPSTREAM_HTTP_502');
   assert.equal(logs[0].path, '/api/contacts/:id/send');
   assert.equal(logs[1].error.code, 'AUTH_REQUIRED');
   assert.equal(logs[2].error.code, '-32000');
+  assert.equal(logs[3].event, 'operation.completed');
+  assert.equal(logs[3].operations[0].operation, 'nested.failure');
   assert.ok(!output.includes('secret-value'));
 });

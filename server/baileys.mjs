@@ -117,17 +117,21 @@ export async function connectWhatsApp() {
         const pnJid = remoteJid.endsWith('@lid') ? m.key.senderPn || remoteJid : remoteJid;
         const phone = pnJid.replace(/[:@].+$/, '');
         try {
-          await handleInboundMessage({
+          await observeOperation('baileys.inbound', { provider: 'baileys' }, () => handleInboundMessage({
             phone,
             name: m.pushName,
             text: body,
             waId: m.key.id,
             send: async (text) => {
-              if (sock && status === 'connected') await sock.sendMessage(remoteJid, { text });
+              if (!sock || status !== 'connected') {
+                recordFailure('baileys.auto_reply', 'WhatsApp não conectado');
+                return;
+              }
+              await observeOperation('whatsapp.send_text', { provider: 'baileys' }, () => sock.sendMessage(remoteJid, { text }));
             },
-          });
-        } catch (err) {
-          recordFailure('baileys.inbound', err);
+          }));
+        } catch {
+          // observeOperation already records the terminal failure.
         }
       }
     });

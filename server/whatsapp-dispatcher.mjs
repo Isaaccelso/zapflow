@@ -210,6 +210,8 @@ export async function refreshWhatsAppStatusUnified() {
   if (getActiveWhatsAppProvider() === 'whatsmiau') {
     const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
     await refreshWhatsMiauConnectionState(cfg).catch(error => recordFailure('whatsapp.refresh_state', error));
+    const state = getCachedWhatsMiauConnectionState(cfg);
+    if (state === 'error') enrich({ provider: 'whatsmiau', connection_state: state, error: { code: 'WHATSAPP_CONNECTION_STATE_FAILED' } });
   }
   return getWhatsAppStatusUnified();
 }

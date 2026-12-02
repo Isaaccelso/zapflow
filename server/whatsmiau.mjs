@@ -1,3 +1,4 @@
+import { observeOperation, currentRequestId } from './observability.mjs';
 const connectionStates = new Map();
 const connectionStateCheckedAt = new Map();
 const connectionStateRequests = new Map();
@@ -28,10 +29,17 @@ function requiredConfig(config = {}) {
   return { base, apiKey, instancia };
 }
 
-export async function requestWhatsMiau(config, path, { method = 'GET', body, timeoutMs = 12000 } = {}) {
+export async function requestWhatsMiau(config, path, options = {}) {
+  const action = path.startsWith('/instance/connectionState/') ? 'connection_state' : path.startsWith('/instance/connect/') ? 'connect' : path.startsWith('/webhook/set/') ? 'configure_webhook' : path.startsWith('/message/sendText/') ? 'send_text' : 'other';
+  return observeOperation('whatsmiau.api', { provider: 'whatsmiau', action }, () => requestWhatsMiauInternal(config, path, options));
+}
+
+async function requestWhatsMiauInternal(config, path, { method = 'GET', body, timeoutMs = 12000 } = {}) {
   const { base, apiKey } = requiredConfig(config);
   const endpoint = `${base}/v1${path.startsWith('/') ? path : `/${path}`}`;
   const headers = { apikey: apiKey };
+  const requestId = currentRequestId();
+  if (requestId) headers['X-Request-ID'] = requestId;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   let response;
@@ -43,7 +51,7 @@ export async function requestWhatsMiau(config, path, { method = 'GET', body, tim
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    throw new Error(err instanceof Error ? err.message : 'Não foi possível acessar o WhatsMiau.');
+    throw err instanceof Error ? err : new Error('Não foi possível acessar o WhatsMiau.');
   }
 
   const raw = await response.text().catch(() => '');
@@ -57,7 +65,9 @@ export async function requestWhatsMiau(config, path, { method = 'GET', body, tim
   }
   if (!response.ok) {
     const detail = data?.error?.message || data?.error || data?.message || data?.detail;
-    throw new Error(typeof detail === 'string' && detail ? detail : `WhatsMiau HTTP ${response.status}`);
+    const error = new Error(typeof detail === 'string' && detail ? detail : `WhatsMiau HTTP ${response.status}`);
+    error.upstreamStatus = response.status;
+    throw error;
   }
   return data;
 }

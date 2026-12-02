@@ -1,0 +1,23 @@
+name: Observability checks
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'scripts/observability.test.mjs'
+      - 'package*.json'
+      - '.github/workflows/observability.yml'
+permissions:
+  contents: read
+jobs:
+  logging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: find server -name '*.mjs' -exec node --check {} \;
+      - run: npm run test:logging
+      - run: npm run typecheck

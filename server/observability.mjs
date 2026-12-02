@@ -31,7 +31,8 @@ const code = value => codePattern.test(String(value ?? '')) ? String(value) : un
 // Never copy provider text, request bodies, URLs, credentials or arbitrary exception messages into logs.
 export function describeError(value, fallback = 'OPERATION_FAILED') {
   const raw = typeof value === 'string' ? value : typeof value?.message === 'string' ? value.message : '';
-  const status = raw.match(/\bHTTP\s+([45]\d\d)\b/i)?.[1];
+  const upstream = Number(value?.upstreamStatus);
+  const status = upstream >= 400 && upstream <= 599 ? String(upstream) : raw.match(/\bHTTP\s+([45]\d\d)\b/i)?.[1];
   const category = /timeout|timed?\s*out|tempo limite|ETIMEDOUT|AbortError/i.test(raw) ? 'TIMEOUT'
     : /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|fetch failed|erro de rede/i.test(raw) ? 'NETWORK_ERROR'
     : /desconectad|não conectado|not connected/i.test(raw) ? 'DISCONNECTED'
@@ -45,6 +46,7 @@ export function describeError(value, fallback = 'OPERATION_FAILED') {
   const frames = typeof value?.stack === 'string' ? value.stack.split('\n').map(line => line.match(/(?:\/|\\)(server\/[a-zA-Z0-9_./-]+\.mjs:\d+:\d+)\)?$/)?.[1]).filter(Boolean).slice(0, 8) : [];
   return { code: code(value?.code) || category, ...(type ? { type } : {}), ...(status ? { upstream_status: Number(status) } : {}), ...(frames.length ? { stack_frames: frames } : {}) };
 }
+export function currentRequestId() { return storage.getStore()?.event.request_id; }
 export function enrich(fields) {
   const ctx = storage.getStore();
   if (ctx && !ctx.done) Object.assign(ctx.event, fields);
@@ -69,6 +71,25 @@ export function recordOperation(entry) {
   }
 }
 export async function observeOperation(operation, fields, fn, summarize = () => ({})) {
+  const active = storage.getStore();
+  if (!active || active.done) {
+    const ctx = { event: { event: 'operation.completed', request_id: randomUUID(), ...(active?.event.request_id ? { parent_request_id: active.event.request_id } : {}), operation, ...fields }, done: false };
+    const started = process.hrtime.bigint();
+    try {
+      const result = await storage.run(ctx, fn);
+      Object.assign(ctx.event, { outcome: 'success', ...summarize(result) });
+      return result;
+    } catch (error) {
+      ctx.event.error = describeError(error);
+      ctx.event.outcome = 'error';
+      throw error;
+    } finally {
+      ctx.done = true;
+      ctx.event.duration_ms = Math.round(Number(process.hrtime.bigint() - started) / 1e6);
+      if (ctx.event.error) ctx.event.outcome = 'error';
+      logger[ctx.event.outcome === 'error' ? 'error' : 'info'](ctx.event);
+    }
+  }
   const started = process.hrtime.bigint();
   const duration = () => Math.round(Number(process.hrtime.bigint() - started) / 1e6);
   try {
