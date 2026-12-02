@@ -1,0 +1,131 @@
+const connectionStates = new Map();
+const connectionStateCheckedAt = new Map();
+const connectionStateRequests = new Map();
+
+function cacheKey(config = {}) {
+  return `${String(config.url || '').trim()}::${String(config.instancia || '').trim()}`;
+}
+
+function requiredConfig(config = {}) {
+  const url = String(config.url || '').trim();
+  const apiKey = String(config.apiKey || '').trim();
+  const instancia = String(config.instancia || '').trim();
+  if (!url || !apiKey || !instancia) {
+    throw new Error('Informe a URL, a API key e o nome da instância WhatsMiau.');
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('A URL do WhatsMiau precisa ser válida e começar com http:// ou https://.');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Use uma URL HTTP(S) do WhatsMiau sem credenciais, parâmetros ou fragmento.');
+  }
+  parsed.pathname = parsed.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '');
+  const base = parsed.toString().replace(/\/+$/, '');
+  return { base, apiKey, instancia };
+}
+
+export async function requestWhatsMiau(config, path, { method = 'GET', body, timeoutMs = 12000 } = {}) {
+  const { base, apiKey } = requiredConfig(config);
+  const endpoint = `${base}/v1${path.startsWith('/') ? path : `/${path}`}`;
+  const headers = { apikey: apiKey };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw new Error(err instanceof Error ? err.message : 'Não foi possível acessar o WhatsMiau.');
+  }
+
+  const raw = await response.text().catch(() => '');
+  let data = {};
+  if (raw) {
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = { message: raw.slice(0, 300) };
+    }
+  }
+  if (!response.ok) {
+    const detail = data?.error?.message || data?.error || data?.message || data?.detail;
+    throw new Error(typeof detail === 'string' && detail ? detail : `WhatsMiau HTTP ${response.status}`);
+  }
+  return data;
+}
+
+export async function getWhatsMiauConnectionState(config) {
+  const { instancia } = requiredConfig(config);
+  const key = cacheKey(config);
+  try {
+    const data = await requestWhatsMiau(config, `/instance/connectionState/${encodeURIComponent(instancia)}`);
+    const state = String(data?.state || data?.instance?.state || '').toLowerCase();
+    connectionStates.set(key, state);
+    connectionStateCheckedAt.set(key, Date.now());
+    return { state, data };
+  } catch (err) {
+    connectionStates.set(key, 'error');
+    connectionStateCheckedAt.set(key, Date.now());
+    throw err;
+  }
+}
+
+export function setWhatsMiauConnectionState(config, state) {
+  const key = cacheKey(config);
+  connectionStates.set(key, String(state || '').toLowerCase());
+  connectionStateCheckedAt.set(key, Date.now());
+}
+
+export function getCachedWhatsMiauConnectionState(config) {
+  return connectionStates.get(cacheKey(config)) || '';
+}
+
+export async function refreshWhatsMiauConnectionState(config, maxAgeMs = 4000) {
+  const key = cacheKey(config);
+  if (Date.now() - (connectionStateCheckedAt.get(key) || 0) < maxAgeMs) {
+    return { state: connectionStates.get(key) || '', data: null };
+  }
+  const pending = connectionStateRequests.get(key);
+  if (pending) return pending;
+  const request = getWhatsMiauConnectionState(config).finally(() => connectionStateRequests.delete(key));
+  connectionStateRequests.set(key, request);
+  return request;
+}
+
+export async function sendWhatsMiauText(config, number, text) {
+  const { instancia } = requiredConfig(config);
+  const result = await requestWhatsMiau(config, `/message/sendText/${encodeURIComponent(instancia)}`, {
+    method: 'POST',
+    body: { number, text: String(text) },
+  });
+  return {
+    sent: true,
+    provider: 'whatsmiau',
+    official: false,
+    messageId: result?.key?.id || null,
+  };
+}
+
+export async function configureWhatsMiauWebhook(config, url, webhookToken) {
+  const { instancia } = requiredConfig(config);
+  return requestWhatsMiau(config, `/webhook/set/${encodeURIComponent(instancia)}`, {
+    method: 'POST',
+    body: {
+      webhook: {
+        enabled: true,
+        url,
+        headers: { Authorization: `Bearer ${webhookToken}` },
+        base64: false,
+        events: ['MESSAGES_UPSERT'],
+      },
+    },
+  });
+}

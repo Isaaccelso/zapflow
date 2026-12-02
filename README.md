@@ -67,20 +67,21 @@ CRM universal para WhatsApp e operação comercial. Reúne atendimento, vendas, 
 - **Rastreamento e atribuição:** links e eventos com origem, UTM e identificadores de anúncios, touchpoints de contatos, importação de relatórios e reconciliação de conversões.
 - **Indicadores unificados:** dashboard e contadores dos módulos calculados a partir das mesmas fontes do backend, com atualização entre módulos sem recarregar a página.
 - **Respostas automáticas:** boas-vindas, fora do horário, palavras-chave e IA como reserva.
-- **Conexões e extensibilidade:** WhatsApp via Baileys (QR) ou API oficial da Meta, provedores de IA por API (BYOK), Ollama ou agente do Agentes Chat, APIs públicas, voz, MCP e integrações configuradas no sistema.
+- **Conexões e extensibilidade:** WhatsApp via Baileys (QR), WhatsMiau self-hosted ou API oficial da Meta, provedores de IA por API (BYOK), Ollama ou agente do Agentes Chat, APIs públicas, voz, MCP e integrações configuradas no sistema.
 
 ## WhatsApp
 
-Duas formas de conectar, em **Configurações → Conexões**:
+As principais opções de conexão em **Configurações → Conexões**:
 
 | Modo | Como funciona | Quando usar |
 | --- | --- | --- |
 | **QR Code (Baileys) — não oficial** | Pareia um número comum lendo o QR, igual ao WhatsApp Web. A sessão fica em `data/baileys-auth/`. Reconecta sozinho se a conexão cair (inclusive o reinício que o WhatsApp pede logo depois da leitura do QR). | Começar rápido, sem conta Meta. |
+| **WhatsMiau — self-hosted e não oficial** | Usa a URL, API key e instância do seu servidor WhatsMiau. O ZapFlow pode solicitar o QR Code, enviar mensagens e configurar o webhook de entrada. | Quem já mantém uma instância WhatsMiau própria. |
 | **API oficial (Meta Cloud API)** | Envio via `graph.facebook.com/v21.0/{phone-number-id}/messages`. Webhook em `/api/whatsapp/webhook` (verificação `hub.verify_token` + assinatura `X-Hub-Signature-256` conferida sobre o corpo cru). | Operação com número verificado. |
 
 > ⚠️ **Baileys não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
 
-O mesmo webhook aceita payloads genéricos de Evolution, Z-API, UAZAPI e WAHA.
+Os webhooks do CRM aceitam Evolution, Z-API, UAZAPI e WAHA. Para WhatsMiau, use o botão **Configurar webhook**; o ZapFlow gera e guarda um token cifrado. O endereço público do CRM precisa usar HTTPS, exigido pelo WhatsMiau para enviar cabeçalhos personalizados.
 
 ### Respostas automáticas
 

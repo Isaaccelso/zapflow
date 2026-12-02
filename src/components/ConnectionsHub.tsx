@@ -168,6 +168,7 @@ const GROUP_ORDER = ['ia', 'whatsapp', 'agenda', 'midia', 'checkout', 'voz', 'tr
 const PROVIDER_MONOGRAM: Record<string, string> = {
   baileys: 'WA',
   evolution: 'Ev',
+  whatsmiau: 'WM',
   meta: 'Me',
   zapi: 'ZA',
   anthropic: 'Cl',
@@ -265,6 +266,7 @@ export function ConnectionsHub({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [whatsMiauQr, setWhatsMiauQr] = useState('');
 
   useEffect(() => {
     if (initialGroup && groups.some((g) => g.id === initialGroup)) {
@@ -356,6 +358,7 @@ export function ConnectionsHub({
     setTestResult(null);
     setConfirmRemoveProvider(false);
     setError('');
+    setWhatsMiauQr('');
     if (!activeProvider || !activeGroup) return;
     const saved = resumo[activeGroup.id]?.provedores?.[activeProvider.id];
     const next: Record<string, string | boolean> = {};
@@ -397,6 +400,7 @@ export function ConnectionsHub({
       const tr = await fetch(`/api/system/connections/${activeGroup.id}/${activeProvider.id}/test`, { method: 'POST' });
       const tout = await tr.json();
       setTestResult({ ok: Boolean(tout.ok), text: tout.ok ? tout.message : tout.error });
+      if (activeGroup.id === 'whatsapp' && activeProvider.id === 'whatsmiau') await refreshBootstrap();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao salvar conexão.');
     } finally {
@@ -428,8 +432,42 @@ export function ConnectionsHub({
       const r = await fetch(`/api/system/connections/${activeGroup.id}/${activeProvider.id}/test`, { method: 'POST' });
       const out = await r.json();
       setTestResult({ ok: Boolean(out.ok), text: out.ok ? out.message : out.error });
+      if (activeGroup.id === 'whatsapp' && activeProvider.id === 'whatsmiau') await refreshBootstrap();
     } catch {
       setTestResult({ ok: false, text: 'Erro de rede ao testar.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const connectWhatsMiau = async () => {
+    if (busy) return;
+    setBusy(true); setTestResult(null); setWhatsMiauQr('');
+    try {
+      const r = await fetch('/api/system/connections/whatsapp/whatsmiau/connect', { method: 'POST' });
+      const out = await r.json();
+      if (!r.ok || !out.ok) throw new Error(out.error || 'Não foi possível solicitar o QR Code.');
+      setWhatsMiauQr(out.qrDataUrl || '');
+      setTestResult({ ok: true, text: out.message || 'Solicitação enviada ao WhatsMiau.' });
+      await refreshBootstrap();
+    } catch (err) {
+      setTestResult({ ok: false, text: err instanceof Error ? err.message : 'Falha ao conectar ao WhatsMiau.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const configureWhatsMiauWebhook = async () => {
+    if (busy) return;
+    setBusy(true); setTestResult(null);
+    try {
+      const r = await fetch('/api/system/connections/whatsapp/whatsmiau/webhook', { method: 'POST' });
+      const out = await r.json();
+      if (!r.ok || !out.ok) throw new Error(out.error || 'Não foi possível configurar o webhook.');
+      setTestResult({ ok: true, text: out.message || 'Webhook configurado.' });
+      await loadConnections();
+    } catch (err) {
+      setTestResult({ ok: false, text: err instanceof Error ? err.message : 'Falha ao configurar o webhook WhatsMiau.' });
     } finally {
       setBusy(false);
     }
@@ -954,6 +992,33 @@ export function ConnectionsHub({
                     <Copy size={14} /> Copiar URL
                   </button>
                 </div>
+              </div>
+            )}
+
+            {activeGroup.id === 'whatsapp' && activeProvider.id === 'whatsmiau' && (
+              <div className="sys-native-box">
+                <div className="sys-native-row">
+                  <div>
+                    <strong>Conectar instância WhatsMiau</strong>
+                    <p>Gere o QR Code e leia em WhatsApp → Aparelhos conectados. A instância precisa existir no servidor WhatsMiau.</p>
+                    <p>{data.whatsapp.connectedUser ? `Conectado como ${data.whatsapp.connectedUser.name}` : `Estado atual: ${data.whatsapp.status}`}</p>
+                    <p>O webhook recebe mensagens e usa um token cifrado no CRM. O WhatsMiau exige HTTPS para enviar esse cabeçalho.</p>
+                  </div>
+                  <div className="sys-detail-actions">
+                    <button type="button" className="btn btn-acao" disabled={busy || !savedCurrent} onClick={connectWhatsMiau}>
+                      <QrCode size={15} /> Gerar QR Code
+                    </button>
+                    <button type="button" className="btn" disabled={busy || !savedCurrent} onClick={configureWhatsMiauWebhook}>
+                      <RefreshCw size={14} /> Configurar webhook
+                    </button>
+                  </div>
+                </div>
+                {whatsMiauQr && (
+                  <div className="sys-qr-wrap">
+                    <img src={whatsMiauQr} alt="QR Code para parear a instância WhatsMiau" width={200} height={200} />
+                    <span>Escaneie pelo WhatsApp em Aparelhos conectados</span>
+                  </div>
+                )}
               </div>
             )}
 
