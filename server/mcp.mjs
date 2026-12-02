@@ -1,8 +1,9 @@
-import { enrich, recordFailure, internalId } from './observability.mjs';
+import { enrich, recordFailure, recordOperation, internalId, summarizeResult, providerName } from './observability.mjs';
 import { db, getSetting, uid } from './db.mjs';
 import { generateProposalForContact } from './ai.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
 import { sendWhatsAppText } from './baileys.mjs';
+import { getActiveWhatsAppProvider } from './whatsapp-dispatcher.mjs';
 import { moveKanbanCard } from './kanban.mjs';
 import { createMeeting, getAvailability } from './google-calendar.mjs';
 import { checkProductAvailability, listCatalogProducts } from './catalog-v3.mjs';
@@ -97,6 +98,7 @@ export async function handleMcpRequest(req, res) {
   const provided = auth.startsWith('Bearer ') ? auth.slice(7).trim() : queryToken;
 
   if (!token || provided !== token) {
+    enrich({ auth_outcome: 'rejected', auth_stage: 'mcp_token', error: { code: !token ? 'MCP_TOKEN_NOT_CONFIGURED' : !provided ? 'MCP_TOKEN_MISSING' : 'MCP_TOKEN_INVALID' } });
     return res.status(401).json({
       jsonrpc: '2.0',
       id: req.body?.id ?? null,
@@ -105,7 +107,7 @@ export async function handleMcpRequest(req, res) {
   }
 
   const { id = null, method, params = {} } = req.body || {};
-  enrich({ rpc_method: ['initialize','tools/list','tools/call','ping','notifications/initialized'].includes(method) ? method : 'other' });
+  enrich({ auth_outcome: 'accepted', rpc_method: ['initialize','tools/list','tools/call','ping','notifications/initialized'].includes(method) ? method : 'other' });
 
   if (method === 'initialize') {
     return res.json({
@@ -140,6 +142,8 @@ export async function handleMcpRequest(req, res) {
       } else if (toolName === 'send_whatsapp_message') {
         const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(args.contact_id);
         if (!contact) throw new Error('Contato não encontrado');
+        const configuredProvider = providerName(getActiveWhatsAppProvider());
+        enrich({ provider: 'baileys', configured_provider: configuredProvider, provider_mismatch: configuredProvider !== 'baileys' });
         const wa = await sendWhatsAppText(contact.phone, args.text);
         const now = new Date().toISOString();
         db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
@@ -187,7 +191,7 @@ export async function handleMcpRequest(req, res) {
         throw new Error(`Ferramenta MCP desconhecida: ${toolName}`);
       }
 
-      if (result?.ok === false || result?.sent === false || result?.sentViaWhatsApp === false) recordFailure('mcp.tool', result.error || result.reason, 'MCP_TOOL_FAILED');
+      recordOperation({ operation: 'mcp.tool', outcome: 'success', ...summarizeResult(result, 'MCP_TOOL_FAILED') });
       return res.json({
         jsonrpc: '2.0',
         id,

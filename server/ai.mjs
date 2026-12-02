@@ -1,3 +1,4 @@
+import { observeOperation, recordOperation, recordFailure, describeError, providerName, internalId, summarizeResult } from './observability.mjs';
 import { db, getSetting, setSetting, uid } from './db.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
 import { attributeFromText } from './tracking.mjs';
@@ -299,7 +300,16 @@ export async function testConsultAiConnection({ provider = null, model = null, f
   };
 }
 
-export async function callBYOK({
+export async function callBYOK(options) {
+  const telemetry = options.telemetry || {};
+  const provider = providerName(String(options.providerOverride || getSetting('ai_config', {})?.provider || 'openai').toLowerCase());
+  return observeOperation('ai.completion', { provider, contact_id: internalId(telemetry.contactId), agent_id: internalId(telemetry.agentId), execution_id: internalId(telemetry.executionId) }, () => callBYOKInternal(options), result => {
+    const summary = summarizeResult(result, result?.noKey ? 'AI_KEY_MISSING' : 'AI_COMPLETION_FAILED');
+    return { ...summary, ...(result?.usage ? { input_tokens: result.usage.inputTokens, output_tokens: result.usage.outputTokens } : {}), no_key: Boolean(result?.noKey) };
+  });
+}
+
+async function callBYOKInternal({
   system,
   messages,
   maxTokens = 700,
@@ -559,6 +569,7 @@ export async function callBYOK({
       } catch (err) {
         lastError = err?.message || String(err);
         if (attempt < attemptsLimit) {
+          recordOperation({ operation: 'ai.retry', provider: providerName(provider), outcome: 'retry', attempt: attempt + 1, error: describeError(err, 'AI_ATTEMPT_FAILED') });
           attempt += 1;
           continue;
         }
@@ -584,6 +595,7 @@ export async function callBYOK({
           toolsUsed: telemetry.toolsUsed || [],
           roundsCount: telemetry.roundsCount || 1,
         });
+        recordFailure('ai.provider', err, 'AI_PROVIDER_FAILED');
         return { ok: false, error: lastError, text: '' };
       }
     }
@@ -596,7 +608,7 @@ export async function callBYOK({
 export async function processIncomingMessage(contactId, text, sourceMessageId = null) {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return null;
-  try { attributeFromText(contactId, text); } catch {}
+  try { attributeFromText(contactId, text); } catch (error) { recordFailure('tracking.attribute_inbound', error); }
 
   const products = listCatalogProducts();
   const agents = db.prepare('SELECT * FROM agents WHERE active = 1').all();
@@ -684,7 +696,7 @@ export async function processIncomingMessage(contactId, text, sourceMessageId = 
       const instructions = AGENT_SKILL_INSTRUCTIONS[id] || imported?.instructions;
       return instructions ? `\n\nSkill ${id}: ${instructions}` : '';
     }).join('');
-  } catch {}
+  } catch (error) { recordFailure('ai.load_agent_skills', error); }
   const crmText = `Catálogo:\n${catalogSummary}\nDossiê:\n${JSON.stringify(dossier)}`;
   const systemPrompt = `${agentPromptText}${companyContextText}${skillPromptText}
 Responda em português do Brasil, de forma curta e humana (2 a 4 linhas, estilo WhatsApp).
@@ -723,6 +735,7 @@ ${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
 
   let replyText = res.text?.trim();
   if (!replyText) {
+    recordOperation({ operation: 'ai.reply_fallback', outcome: 'success', contact_id: internalId(contactId), provider: providerName(getSetting('ai_config', {})?.provider), reason: res.ok ? 'EMPTY_REPLY' : 'PROVIDER_FAILED' });
     const activeProvider = getSetting('ai_config', {})?.provider;
     // Clean deterministic fallback when the configured provider cannot answer
     if (activeProvider === 'agentes_chat' && !res.ok) {

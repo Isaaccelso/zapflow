@@ -1,4 +1,4 @@
-import { observeOperation, enrich, recordFailure, providerName, describeError } from './observability.mjs';
+import { observeOperation, enrich, recordFailure, recordOperation, providerName, describeError } from './observability.mjs';
 import crypto from 'crypto';
 import { getSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
@@ -54,6 +54,7 @@ async function dispatchWhatsAppText(phone, text) {
       });
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok) {
+        recordOperation({ operation: 'whatsapp.provider_response', provider: 'meta', outcome: 'error', error: { code: 'UPSTREAM_HTTP_' + resp.status, upstream_status: resp.status } });
         return {
           sent: false,
           provider: 'meta',
@@ -289,7 +290,10 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
   app.post('/api/webhooks/whatsmiau', async (req, res) => {
     enrich({ operation: 'webhook.receive', provider: 'whatsmiau', auth_stage: 'provider_webhook' });
     try {
-      if (getActiveWhatsAppProvider() !== 'whatsmiau') return res.status(200).json({ ok: true, ignored: true });
+      if (getActiveWhatsAppProvider() !== 'whatsmiau') {
+        enrich({ ignored_reason: 'INACTIVE_PROVIDER', active_provider: providerName(getActiveWhatsAppProvider()) });
+        return res.status(200).json({ ok: true, ignored: true });
+      }
       const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
       const expected = Buffer.from(`Bearer ${cfg.webhookToken || ''}`);
       const provided = Buffer.from(String(req.headers.authorization || ''));
@@ -299,15 +303,20 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
       }
       const body = req.body || {};
       const event = String(body.event || '').toLowerCase().replace(/_/g, '.');
-      if (event && event !== 'messages.upsert') return res.status(200).json({ ok: true, ignored: true });
+      if (event && event !== 'messages.upsert') {
+        enrich({ auth_outcome: 'accepted', webhook_event: ['connection.update','messages.update','send.message','qrcode.updated'].includes(event) ? event : 'other', ignored_reason: 'UNSUPPORTED_EVENT' });
+        return res.status(200).json({ ok: true, ignored: true });
+      }
 
       const items = Array.isArray(body.data) ? body.data : [body.data || body];
       let processed = 0;
+      const ignored = { own_message: 0, group_or_broadcast: 0, unsupported_message: 0, no_handler: 0 };
       enrich({ auth_outcome: 'accepted', webhook_event: 'messages.upsert', received_count: items.length });
       for (const item of items) {
         const key = item?.key || {};
         const remoteJid = String(key.remoteJid || item?.remoteJid || '');
-        if (key.fromMe === true || item?.fromMe === true || /@(g\.us|newsletter)$/.test(remoteJid) || remoteJid === 'status@broadcast') continue;
+        if (key.fromMe === true || item?.fromMe === true) { ignored.own_message++; continue; }
+        if (/@(g\.us|newsletter)$/.test(remoteJid) || remoteJid === 'status@broadcast') { ignored.group_or_broadcast++; continue; }
         const phone = cleanDigits(remoteJid || item?.phone || item?.from);
         const message = item?.message || {};
         const text =
@@ -328,9 +337,10 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
           });
           processed += 1;
           enrich({ processed_count: processed });
-        }
+        } else if (!phone || !text) ignored.unsupported_message++;
+        else ignored.no_handler++;
       }
-      enrich({ processed_count: processed, ignored_count: items.length - processed });
+      enrich({ processed_count: processed, ignored_count: items.length - processed, ignored_breakdown: ignored, ignored: processed === 0 });
       return res.status(200).json({ ok: true, provider: 'whatsmiau' });
     } catch (err) {
       recordFailure('webhook.whatsmiau', err);

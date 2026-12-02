@@ -49,3 +49,15 @@ test('wide events retain failures with HTTP 200, suppress polling and correlate 
   assert.equal(logs[3].operations[0].operation, 'nested.failure');
   assert.ok(!output.includes('secret-value'));
 });
+
+
+test('business result flags are logged safely, including false sends and ignored webhooks', async () => {
+  const { summarizeResult, describeError, internalId } = await import('../server/observability.mjs');
+  assert.equal(summarizeResult({ success: false, reason: 'private text' }).outcome, 'error');
+  assert.equal(summarizeResult({ sentViaWhatsApp: false }).sent, false);
+  assert.equal(summarizeResult({ ok: false, noKey: true }, 'AI_KEY_MISSING').error.code, 'AI_KEY_MISSING');
+  assert.equal(summarizeResult({ sent: true }).sent, true);
+  assert.equal(describeError(Object.assign(new Error('private text'), { name: 'TimeoutError' })).code, 'TIMEOUT');
+  assert.equal(internalId('aiexec_test'), 'aiexec_test');
+  assert.ok(!JSON.stringify(summarizeResult({ error: 'private text' })).includes('private text'));
+});

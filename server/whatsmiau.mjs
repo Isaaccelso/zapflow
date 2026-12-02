@@ -1,4 +1,4 @@
-import { observeOperation, currentRequestId } from './observability.mjs';
+import { observeOperation, currentRequestId, recordOperation, summarizeResult } from './observability.mjs';
 const connectionStates = new Map();
 const connectionStateCheckedAt = new Map();
 const connectionStateRequests = new Map();
@@ -30,8 +30,8 @@ function requiredConfig(config = {}) {
 }
 
 export async function requestWhatsMiau(config, path, options = {}) {
-  const action = path.startsWith('/instance/connectionState/') ? 'connection_state' : path.startsWith('/instance/connect/') ? 'connect' : path.startsWith('/webhook/set/') ? 'configure_webhook' : path.startsWith('/message/sendText/') ? 'send_text' : 'other';
-  return observeOperation('whatsmiau.api', { provider: 'whatsmiau', action }, () => requestWhatsMiauInternal(config, path, options));
+  const action = path.startsWith('/instance/connectionState/') ? 'connection_state' : path.startsWith('/instance/connect/') ? 'connect' : path.startsWith('/webhook/set/') ? 'configure_webhook' : path.startsWith('/message/sendText/') ? 'send_text' : path.startsWith('/chat/whatsappNumbers/') ? 'validate_recipient' : 'other';
+  return observeOperation('whatsmiau.api', { provider: 'whatsmiau', action }, () => requestWhatsMiauInternal(config, path, options), result => summarizeResult(result, 'WHATSMIAU_API_REJECTED'));
 }
 
 async function requestWhatsMiauInternal(config, path, { method = 'GET', body, timeoutMs = 12000 } = {}) {
@@ -121,8 +121,10 @@ export async function sendWhatsMiauText(config, number, text) {
     ? matches.find((item) => String(item?.number || '').replace(/\D/g, '') === digits) || matches[0]
     : null;
   if (!recipient || recipient.exists !== true) {
+    recordOperation({ operation: 'whatsmiau.validate_recipient', provider: 'whatsmiau', outcome: 'error', recipient_exists: false, error: { code: 'WHATSMIAU_RECIPIENT_NOT_CONFIRMED' } });
     throw new Error('O número de destino não foi confirmado como registrado no WhatsApp.');
   }
+  recordOperation({ operation: 'whatsmiau.validate_recipient', provider: 'whatsmiau', outcome: 'success', recipient_exists: true, destination_type: recipient.lid ? 'lid' : recipient.jid ? 'jid' : 'number' });
 
   // WhatsMiau/whatsmeow may require the contact's LID for direct messages.
   const destination = String(recipient.lid || recipient.jid || digits).trim();
@@ -130,6 +132,7 @@ export async function sendWhatsMiauText(config, number, text) {
     method: 'POST',
     body: { number: destination, text: String(text) },
   });
+  recordOperation({ operation: 'whatsmiau.send_result', provider: 'whatsmiau', outcome: 'success', provider_message_id_present: Boolean(result?.key?.id) });
   return {
     sent: true,
     sentViaWhatsApp: true,
