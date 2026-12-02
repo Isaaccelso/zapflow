@@ -4,6 +4,7 @@ import { attributeFromText } from './tracking.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
 import { AGENT_SKILL_INSTRUCTIONS } from './agent-skills.mjs';
 import { CONNECTION_GROUPS, getDecryptedConnectionConfig } from './garimpo-system.mjs';
+import { sendAgentesChatMessage, testAgentesChatConnection } from './agentes-chat.mjs';
 import {
   calculateAiCost,
   checkAndReserveBudget,
@@ -29,6 +30,7 @@ const PROVIDER_DEFAULT_MODELS = {
   deepseek: 'deepseek-chat',
   openrouter: 'openai/gpt-5-mini',
   ollama: 'llama3.2',
+  agentes_chat: 'agentes-chat-agent',
 };
 
 // Modelos aposentados pelos provedores: quem salvou um desses antes não pode ficar quebrado.
@@ -53,6 +55,9 @@ export function formatFriendlyAiError(rawErr, provider = '', model = '') {
   const msg = String(rawErr || '').trim();
   const l = msg.toLowerCase();
   if (!msg) return 'Não foi possível comunicar com o provedor de IA.';
+  if (provider === 'agentes_chat' && /401|unauthorized|invalid.*token/.test(l)) {
+    return 'Token do app inválido ou revogado. Confira o token agi_ salvo em Conexões → IA → Agentes Chat.';
+  }
   if (/incorrect api key|invalid x-api-key|invalid api key|api_key_invalid|401|unauthorized/.test(l)) {
     return `Chave de API inválida ou revogada para ${provider || 'o provedor'}. Verifique em Configurações → Conexões → IA.`;
   }
@@ -94,9 +99,11 @@ export function getConfiguredAiProviders() {
     const suggestedModels = Array.isArray(modelField?.sugestoes) ? [...modelField.sugestoes] : [];
     if (savedModel && !suggestedModels.includes(savedModel)) suggestedModels.unshift(savedModel);
 
-    const configured = p.id === 'ollama'
-      ? Boolean(dec.modelo || dec.url || store?.providers?.ia?.ollama)
-      : Boolean(apiKey);
+    const configured = p.id === 'agentes_chat'
+      ? Boolean(dec.url && apiKey && dec.canal)
+      : p.id === 'ollama'
+        ? Boolean(dec.modelo || dec.url || store?.providers?.ia?.ollama)
+        : Boolean(apiKey);
 
     providers.push({
       id: p.id,
@@ -157,6 +164,8 @@ export function resolveConsultAiConfig(override = null) {
     model,
     apiKey,
     baseUrl,
+    channelId: chosenProvider === 'agentes_chat' ? dec.canal || '' : '',
+    agentId: chosenProvider === 'agentes_chat' ? dec.agentId || '' : '',
     configured: true,
     providerName: configuredMap.get(chosenProvider)?.name || chosenProvider,
   };
@@ -193,7 +202,7 @@ export function setConsultAiPreference({ mode, provider, model } = {}) {
   if (!target || !target.configured) {
     return {
       ok: false,
-      error: 'Configure primeiro uma chave de IA em Configurações → Conexões → IA.',
+      error: 'Configure primeiro um provedor em Configurações → Conexões → IA.',
       status: getConsultAiStatus(),
     };
   }
@@ -219,13 +228,30 @@ export async function testConsultAiConnection({ provider = null, model = null, f
   if (!resolved.configured || !resolved.provider) {
     return {
       ok: false,
-      error: 'Provedor de IA não configurado. Salve sua chave em Configurações → Conexões → IA.',
+      error: 'Provedor de IA não configurado. Salve os dados de conexão em Configurações → Conexões → IA.',
       provider: provider || null,
       model: model || null,
     };
   }
 
   const started = Date.now();
+  if (resolved.provider === 'agentes_chat') {
+    const out = await testAgentesChatConnection({ fetchImpl });
+    const latencyMs = Date.now() - started;
+    const cur = getSetting('consult_ai_preference', {});
+    setSetting('consult_ai_preference', {
+      ...cur,
+      lastTest: {
+        ok: Boolean(out.ok), provider: resolved.provider, model: resolved.model,
+        latencyMs, error: out.error || null, checkedAt: new Date().toISOString(),
+      },
+    });
+    return {
+      ok: Boolean(out.ok), provider: resolved.provider, providerName: 'Agentes Chat',
+      model: resolved.model, latencyMs, message: out.message, error: out.error,
+    };
+  }
+
   const out = await callBYOK({
     system: 'Responda apenas: OK.',
     messages: [{ role: 'user', content: 'Teste de conexão ZapFlow.' }],
@@ -309,7 +335,7 @@ export async function callBYOK({
     PROVIDER_DEFAULT_MODELS[provider] ||
     'gpt-5-mini');
 
-  if (!apiKey && provider !== 'ollama') {
+  if (!apiKey && provider !== 'ollama' && provider !== 'agentes_chat') {
     return { ok: false, noKey: true, text: '' };
   }
 
@@ -387,7 +413,25 @@ export async function callBYOK({
         let confirmedCurrency = null;
         let cacheIncludedInInput = provider !== 'anthropic';
 
-        if (provider === 'anthropic') {
+        if (provider === 'agentes_chat') {
+          const result = await sendAgentesChatMessage({
+            system,
+            messages,
+            contactId: telemetry.contactId || null,
+            sourceMessageId: telemetry.sourceMessageId || null,
+            module: telemetry.module || 'general',
+            feature: telemetry.feature || 'completion',
+            executionId,
+            fetchImpl,
+            signal,
+          });
+          text = result.text;
+          usedModel = result.agentName || model;
+          externalCallId = result.messageId;
+          inputTokens = estimateTokens(system || '') + estimateTokens((messages || []).map((m) => m.content || '').join('\n'));
+          outputTokens = estimateTokens(text);
+          cacheIncludedInInput = false;
+        } else if (provider === 'anthropic') {
           const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
             method: 'POST',
             signal,
@@ -549,7 +593,7 @@ export async function callBYOK({
   }
 }
 
-export async function processIncomingMessage(contactId, text) {
+export async function processIncomingMessage(contactId, text, sourceMessageId = null) {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return null;
   try { attributeFromText(contactId, text); } catch {}
@@ -665,6 +709,7 @@ ${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
       agentId: chosenAgent?.id || null,
       agentName: chosenAgent?.name || 'Agente IA',
       contactId,
+      sourceMessageId,
       conversationId: contactId,
       contextParts: {
         agent: agentPromptText,
@@ -678,9 +723,12 @@ ${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
 
   let replyText = res.text?.trim();
   if (!replyText) {
-    // Clean deterministic fallback when user hasn't pasted an API key yet
-    if (packInsight) {
-      replyText = `${packInsight}\n\n(Dica: conecte sua chave de IA na aba Conexões para respostas 100% personalizadas pelo agente ${chosenAgent?.name || 'IA'}.)`;
+    const activeProvider = getSetting('ai_config', {})?.provider;
+    // Clean deterministic fallback when the configured provider cannot answer
+    if (activeProvider === 'agentes_chat' && !res.ok) {
+      replyText = 'Não consegui obter uma resposta do agente agora. Pode tentar novamente em instantes?';
+    } else if (packInsight) {
+      replyText = `${packInsight}\n\n(Dica: conecte um provedor de IA na aba Conexões para respostas 100% personalizadas pelo agente ${chosenAgent?.name || 'IA'}.)`;
     } else if (/pre[çc]o|valor|proposta|quanto/i.test(text)) {
       const rec = products[0];
       replyText = rec

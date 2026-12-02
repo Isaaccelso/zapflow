@@ -67,7 +67,7 @@ CRM universal para WhatsApp e operação comercial. Reúne atendimento, vendas, 
 - **Rastreamento e atribuição:** links e eventos com origem, UTM e identificadores de anúncios, touchpoints de contatos, importação de relatórios e reconciliação de conversões.
 - **Indicadores unificados:** dashboard e contadores dos módulos calculados a partir das mesmas fontes do backend, com atualização entre módulos sem recarregar a página.
 - **Respostas automáticas:** boas-vindas, fora do horário, palavras-chave e IA como reserva.
-- **Conexões e extensibilidade:** WhatsApp via Baileys (QR) ou API oficial da Meta, provedores de IA com chave própria (BYOK), APIs públicas, voz, MCP e integrações configuradas no sistema.
+- **Conexões e extensibilidade:** WhatsApp via Baileys (QR) ou API oficial da Meta, provedores de IA por API (BYOK), Ollama ou agente do Agentes Chat, APIs públicas, voz, MCP e integrações configuradas no sistema.
 
 ## WhatsApp
 
@@ -89,7 +89,7 @@ No **Inbox**, o botão do robô 🤖 abre o painel de respostas automáticas. To
 1. **Palavra-chave** — se o texto tiver uma das palavras da regra (sem diferenciar acento ou maiúscula), responde o texto da regra.
 2. **Fora do horário** — avisa quando chega fora do expediente configurado (horário de Brasília), no máximo uma vez a cada N minutos por contato.
 3. **Boas-vindas** — primeira mensagem de um contato novo.
-4. **IA** — se nenhuma regra bloqueou, o agente de IA responde (precisa da chave BYOK).
+4. **IA** — se nenhuma regra bloqueou, o provedor configurado responde (BYOK, Ollama ou Agentes Chat).
 
 Use `{nome}` no texto para o primeiro nome do cliente. As respostas aparecem na conversa com a etiqueta **Resposta automática**; as da IA, com a etiqueta **IA**. API: `GET/POST /api/settings/auto-reply` e `POST /api/settings/auto-reply/test`.
 
@@ -120,7 +120,7 @@ O financeiro separa valores recebidos, faturados, em aberto e despesas pagas. O 
 - **Interface:** React 19, TypeScript, Vite e `@xyflow/react`.
 - **Servidor:** Node.js, Express 5 e módulos ES.
 - **Persistência:** SQLite local, com inicialização e evolução das tabelas pelo servidor.
-- **Integrações:** Baileys, Meta WhatsApp Cloud API, Google Calendar API, provedores BYOK, APIs públicas e endpoint MCP JSON-RPC.
+- **Integrações:** Baileys, Meta WhatsApp Cloud API, Google Calendar API, provedores BYOK, Ollama, Agentes Chat, APIs públicas e endpoint MCP JSON-RPC.
 
 ## Requisitos
 
@@ -187,7 +187,7 @@ Na primeira vez que abre, o ZapFlow mostra o onboarding, e a criação da conta 
 
 1. **Conta admin**: nome, e-mail e senha forte. Depois disso, o cadastro público fica bloqueado.
 2. **Perfil da empresa**: o que vocês fazem, para quem, o tom de voz e as palavras proibidas. Os agentes do WhatsApp seguem essa ficha.
-3. **Conexões**: o assistente abre sozinho com WhatsApp (QR), IA (BYOK) e Pix. Dá para pular e voltar depois em **Conexões → Onboarding**.
+3. **Conexões**: o assistente abre sozinho com WhatsApp (QR), IA e Pix. Escolha BYOK, Ollama ou Agentes Chat; dá para pular e voltar depois em **Conexões → Onboarding**.
 
 Modelos padrão por provedor: Claude `claude-sonnet-5-5`, OpenAI `gpt-5-mini`, Gemini `gemini-flash-latest`, Grok `grok-4.3`, DeepSeek `deepseek-chat`. Se uma configuração antiga tiver um modelo que o provedor já aposentou (Claude 3.x, Gemini 1.x/2.0, Grok 2/3), o ZapFlow troca sozinho pelo padrão.
 

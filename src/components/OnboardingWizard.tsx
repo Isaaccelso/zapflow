@@ -9,7 +9,7 @@ type StepId = 'perfil' | 'whatsapp' | 'ia' | 'checkout' | 'pronto';
 const STEPS: { id: StepId; label: string; sub: string; icon: React.ReactNode }[] = [
   { id: 'perfil', label: 'Conta & empresa', sub: 'Admin e perfil da empresa', icon: <User size={15} /> },
   { id: 'whatsapp', label: 'WhatsApp', sub: 'Oficial (Meta) ou QR', icon: <MessageSquare size={15} /> },
-  { id: 'ia', label: 'IA (BYOK)', sub: 'Provedor e modelo', icon: <Sparkles size={15} /> },
+  { id: 'ia', label: 'IA', sub: 'Provedor e modelo', icon: <Sparkles size={15} /> },
   { id: 'checkout', label: 'Checkout / Pix', sub: 'Recebimento direto', icon: <CreditCard size={15} /> },
   { id: 'pronto', label: 'Pronto', sub: 'Checklist e próximos passos', icon: <Rocket size={15} /> },
 ];
@@ -22,6 +22,7 @@ const AI_PROVIDERS = [
   { id: 'deepseek', code: 'DS', name: 'DeepSeek', model: 'deepseek-chat' },
   { id: 'openrouter', code: 'OR', name: 'OpenRouter', model: 'openai/gpt-5-mini' },
   { id: 'ollama', code: '</>', name: 'Ollama', model: 'llama3.2' },
+  { id: 'agentes_chat', code: 'AC', name: 'Agentes Chat', model: 'agentes-chat-agent' },
 ];
 
 type Props = {
@@ -46,6 +47,9 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
   const [aiProvider, setAiProvider] = useState('anthropic');
   const [aiModel, setAiModel] = useState('claude-sonnet-5-5');
   const [aiKey, setAiKey] = useState('');
+  const [agentesChatUrl, setAgentesChatUrl] = useState('https://agents.isaaccelso.com.br');
+  const [agentesChatToken, setAgentesChatToken] = useState('');
+  const [agentesChatChannel, setAgentesChatChannel] = useState('');
 
   const [pixKey, setPixKey] = useState('');
   const [pixName, setPixName] = useState('ZAPFLOW');
@@ -113,10 +117,15 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
       const r = await fetch(`/api/system/connections/ia/${aiProvider}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fields: { chave: aiKey, modelo: aiModel }, activate: true }),
+        body: JSON.stringify({
+          fields: aiProvider === 'agentes_chat'
+            ? { url: agentesChatUrl, chave: agentesChatToken, canal: agentesChatChannel }
+            : { chave: aiKey, modelo: aiModel },
+          activate: true,
+        }),
       });
       const out = await r.json();
-      if (!r.ok || !out.ok) throw new Error(out.error || 'Preencha a chave de API ou clique em pular.');
+      if (!r.ok || !out.ok) throw new Error(out.error || 'Preencha os dados do provedor ou clique em pular.');
       await refreshBootstrap();
       await loadOnboarding();
       onToast('IA conectada');
@@ -316,9 +325,9 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
           {step === 'ia' && (
             <section className="onb-stage">
               <p className="onb-kicker mono">PASSO 3 DE 4 · INTELIGÊNCIA</p>
-              <h1>Escolha sua IA (BYOK).</h1>
+              <h1>Escolha sua IA.</h1>
               <p className="onb-sub">
-                As chaves ficam cifradas em AES-256 no banco local e alimentam atendimento, propostas e Consulta.
+                Escolha um provedor por API, Ollama ou seu agente do Agentes Chat.
               </p>
               <form onSubmit={saveAi} className="onb-card">
                 <div className="onb-provider-pills" role="radiogroup" aria-label="Provedor de IA">
@@ -334,16 +343,34 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
                     </button>
                   ))}
                 </div>
-                <div className="sys-form-grid">
-                  <label className="sys-field">
-                    <span>Modelo</span>
-                    <input className="mono" value={aiModel} onChange={(e) => setAiModel(e.target.value)} />
-                  </label>
-                  <label className="sys-field">
-                    <span>Chave de API</span>
-                    <input type="password" className="mono" value={aiKey} onChange={(e) => setAiKey(e.target.value)} placeholder="sk-… / sk-ant-… / AIza…" />
-                  </label>
-                </div>
+                {aiProvider === 'agentes_chat' ? (
+                  <div className="sys-form-grid">
+                    <label className="sys-field span-2">
+                      <span>URL do Agentes Chat</span>
+                      <input type="url" value={agentesChatUrl} onChange={(e) => setAgentesChatUrl(e.target.value)} placeholder="https://agents.isaaccelso.com.br" />
+                    </label>
+                    <label className="sys-field">
+                      <span>Token do app (agi_)</span>
+                      <input type="password" className="mono" value={agentesChatToken} onChange={(e) => setAgentesChatToken(e.target.value)} placeholder="agi_…" autoComplete="off" />
+                    </label>
+                    <label className="sys-field">
+                      <span>ID do canal autorizado</span>
+                      <input className="mono" value={agentesChatChannel} onChange={(e) => setAgentesChatChannel(e.target.value)} placeholder="UUID do canal" />
+                    </label>
+                    <p className="onb-sub span-2">Libere leitura e publicação para o app ZapFlow no canal do agente. A URL do webhook e a skill de atendimento ficam em Configurações → Conexões → IA → Agentes Chat.</p>
+                  </div>
+                ) : (
+                  <div className="sys-form-grid">
+                    <label className="sys-field">
+                      <span>Modelo</span>
+                      <input className="mono" value={aiModel} onChange={(e) => setAiModel(e.target.value)} />
+                    </label>
+                    <label className="sys-field">
+                      <span>Chave de API</span>
+                      <input type="password" className="mono" value={aiKey} onChange={(e) => setAiKey(e.target.value)} placeholder="sk-… / sk-ant-… / AIza…" />
+                    </label>
+                  </div>
+                )}
                 <div className="onb-actions">
                   <button type="button" className="btn" onClick={goNext}>Pular por agora →</button>
                   <button type="submit" className="btn btn-acao" disabled={busy}>

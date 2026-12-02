@@ -127,9 +127,10 @@ export async function handleInboundMessage({ phone, name, text, waId, send }) {
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   }
 
+  const clientMessageId = uid('msg');
   db.prepare(
     "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?)"
-  ).run(uid('msg'), contact.id, body, JSON.stringify(waId ? { waId } : {}), now);
+  ).run(clientMessageId, contact.id, body, JSON.stringify(waId ? { waId } : {}), now);
 
   const rule = pickRuleReply({ text: body, name: contact.name, isNew, lastAutoAt: lastAuto.get(contact.id) });
   if (rule) {
@@ -145,7 +146,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send }) {
   const cfg = getAutoReplyConfig();
   const aiCfg = getSetting('ai_config', {});
   if (cfg.aiFallback && aiCfg.autoReply !== false) {
-    const reply = await processIncomingMessage(contact.id, body); // já salva a mensagem da IA
+    const reply = await processIncomingMessage(contact.id, body, clientMessageId); // já salva a mensagem da IA
     if (reply?.replyText) await send(reply.replyText).catch(() => {});
     return { contactId: contact.id, rule, ai: Boolean(reply?.replyText) };
   }

@@ -516,7 +516,7 @@ export function registerDocTemplateRoutes(app, { callBYOK }) {
       // Se houver chave BYOK, enriquece o miolo com IA usando os dados reais do CRM antes do Python montar a folha A4
       let aiScopeText = '';
       const aiCfg = getSetting('ai_config', {});
-      if (aiCfg?.apiKey) {
+      if (aiCfg?.apiKey || aiCfg?.provider === 'ollama' || aiCfg?.provider === 'agentes_chat') {
         try {
           const dossier = JSON.parse(contact.dossier_json || '{}');
           const recentMsgs = db
