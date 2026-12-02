@@ -112,12 +112,27 @@ export async function refreshWhatsMiauConnectionState(config, maxAgeMs = 4000) {
 
 export async function sendWhatsMiauText(config, number, text) {
   const { instancia } = requiredConfig(config);
+  const digits = String(number || '').replace(/\D/g, '');
+  const matches = await requestWhatsMiau(config, `/chat/whatsappNumbers/${encodeURIComponent(instancia)}`, {
+    method: 'POST',
+    body: { numbers: [digits] },
+  });
+  const recipient = Array.isArray(matches)
+    ? matches.find((item) => String(item?.number || '').replace(/\D/g, '') === digits) || matches[0]
+    : null;
+  if (!recipient || recipient.exists !== true) {
+    throw new Error('O número de destino não foi confirmado como registrado no WhatsApp.');
+  }
+
+  // WhatsMiau/whatsmeow may require the contact's LID for direct messages.
+  const destination = String(recipient.lid || recipient.jid || digits).trim();
   const result = await requestWhatsMiau(config, `/message/sendText/${encodeURIComponent(instancia)}`, {
     method: 'POST',
-    body: { number, text: String(text) },
+    body: { number: destination, text: String(text) },
   });
   return {
     sent: true,
+    sentViaWhatsApp: true,
     provider: 'whatsmiau',
     official: false,
     messageId: result?.key?.id || null,

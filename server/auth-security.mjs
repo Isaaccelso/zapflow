@@ -317,6 +317,7 @@ const PUBLIC_API_PATHS = new Set([
   '/api/auth/login',
   '/api/auth/logout',
   '/api/whatsapp/webhook',
+  '/api/webhooks/whatsmiau',
   '/api/integrations/google-calendar/callback',
 ]);
 
