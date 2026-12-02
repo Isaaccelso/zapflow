@@ -8,7 +8,11 @@ Sentry.init({
   dsn: 'https://d8b2ffa6b79943508ebe253977e1d3da@rustrak.isaaccelso.com.br/1',
 });
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+ReactDOM.createRoot(document.getElementById('root')!, {
+  onUncaughtError: Sentry.reactErrorHandler(),
+  onCaughtError: Sentry.reactErrorHandler(),
+  onRecoverableError: Sentry.reactErrorHandler(),
+}).render(
   <React.StrictMode>
     <Sentry.ErrorBoundary
       fallback={<main role="alert">O ZapFlow encontrou um erro inesperado. Atualize a página para tentar novamente.</main>}
