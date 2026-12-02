@@ -26,6 +26,7 @@ import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './bailey
 import {
   sendWhatsAppTextUnified as sendWhatsAppText,
   getWhatsAppStatusUnified as getWhatsAppStatus,
+  refreshWhatsAppStatusUnified as refreshWhatsAppStatus,
   registerWhatsAppWebhookRoutes,
 } from './whatsapp-dispatcher.mjs';
 import { handleMcpRequest, MCP_TOOLS } from './mcp.mjs';
@@ -366,7 +367,7 @@ app.post('/api/settings/pix', (req, res) => {
 });
 
 // --- WhatsApp Baileys ---
-app.get('/api/whatsapp/status', (_req, res) => res.json(getWhatsAppStatus()));
+app.get('/api/whatsapp/status', async (_req, res) => res.json(await refreshWhatsAppStatus()));
 app.post('/api/whatsapp/connect', async (_req, res) => res.json(await connectWhatsApp()));
 app.post('/api/whatsapp/disconnect', async (req, res) => res.json(await disconnectWhatsApp(Boolean(req.body?.wipe))));
 

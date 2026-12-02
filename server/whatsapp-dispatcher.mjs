@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { getSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
 import { sendWhatsAppText as sendBaileysText, getWhatsAppStatus } from './baileys.mjs';
+import { getCachedWhatsMiauConnectionState, refreshWhatsMiauConnectionState, sendWhatsMiauText } from './whatsmiau.mjs';
 
 function cleanDigits(phone) {
   return String(phone || '').replace(/\D/g, '');
@@ -74,6 +75,15 @@ export async function sendWhatsAppTextUnified(phone, text) {
       return { sent: true, provider: 'evolution', official: false };
     } catch (err) {
       return { sent: false, provider: 'evolution', reason: err?.message || 'Erro Evolution API' };
+    }
+  }
+
+  if (provider === 'whatsmiau') {
+    const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
+    try {
+      return await sendWhatsMiauText(cfg, digits, text);
+    } catch (err) {
+      return { sent: false, provider: 'whatsmiau', reason: err?.message || 'Erro na API WhatsMiau.' };
     }
   }
 
@@ -166,11 +176,34 @@ export function getWhatsAppStatusUnified() {
       connectedUser: configured ? { id: cfg.phoneNumberId, name: `Meta Cloud API (${cfg.phoneNumberId})` } : null,
     };
   }
+  if (activeProvider === 'whatsmiau') {
+    const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
+    const configured = Boolean(cfg.url && cfg.apiKey && cfg.instancia);
+    const state = getCachedWhatsMiauConnectionState(cfg);
+    const connected = state === 'open';
+    const status = connected ? 'connected' : ['connecting', 'pairing', 'qr'].includes(state) ? (state === 'qr' ? 'qr' : 'connecting') : 'disconnected';
+    return {
+      ...base,
+      activeProvider: 'whatsmiau',
+      official: false,
+      status,
+      connectedUser: connected ? { id: cfg.instancia, name: `WhatsMiau (${cfg.instancia})` } : null,
+      lastError: state === 'error' ? 'Não foi possível consultar o estado da instância WhatsMiau.' : configured ? null : 'Configure URL, API key e instância do WhatsMiau.',
+    };
+  }
   return {
     ...base,
     activeProvider,
     official: false,
   };
+}
+
+export async function refreshWhatsAppStatusUnified() {
+  if (getActiveWhatsAppProvider() === 'whatsmiau') {
+    const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
+    await refreshWhatsMiauConnectionState(cfg).catch(() => {});
+  }
+  return getWhatsAppStatusUnified();
 }
 
 export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
@@ -239,6 +272,50 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
       return res.status(200).json({ ok: true });
     } catch (err) {
       return res.status(500).json({ error: err?.message || 'Erro ao processar webhook do WhatsApp.' });
+    }
+  });
+
+  app.post('/api/webhooks/whatsmiau', async (req, res) => {
+    try {
+      if (getActiveWhatsAppProvider() !== 'whatsmiau') return res.status(200).json({ ok: true, ignored: true });
+      const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
+      const expected = Buffer.from(`Bearer ${cfg.webhookToken || ''}`);
+      const provided = Buffer.from(String(req.headers.authorization || ''));
+      if (!cfg.webhookToken || provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+        return res.status(401).json({ ok: false, error: 'Token do webhook WhatsMiau inválido.' });
+      }
+      const body = req.body || {};
+      const event = String(body.event || '').toLowerCase().replace(/_/g, '.');
+      if (event && event !== 'messages.upsert') return res.status(200).json({ ok: true, ignored: true });
+
+      const items = Array.isArray(body.data) ? body.data : [body.data || body];
+      for (const item of items) {
+        const key = item?.key || {};
+        const remoteJid = String(key.remoteJid || item?.remoteJid || '');
+        if (key.fromMe === true || item?.fromMe === true || /@(g\.us|newsletter)$/.test(remoteJid) || remoteJid === 'status@broadcast') continue;
+        const phone = cleanDigits(remoteJid || item?.phone || item?.from);
+        const message = item?.message || {};
+        const text =
+          message.conversation ||
+          message.extendedTextMessage?.text ||
+          message.imageMessage?.caption ||
+          message.videoMessage?.caption ||
+          message.documentMessage?.caption ||
+          message.buttonsResponseMessage?.selectedDisplayText ||
+          message.listResponseMessage?.title ||
+          '';
+        if (phone && text && typeof onIncomingMessage === 'function') {
+          await onIncomingMessage({
+            phone,
+            name: item?.pushName || phone,
+            text: String(text),
+            provider: 'whatsmiau',
+          });
+        }
+      }
+      return res.status(200).json({ ok: true, provider: 'whatsmiau' });
+    } catch (err) {
+      return res.status(500).json({ error: err?.message || 'Erro ao processar webhook do WhatsMiau.' });
     }
   });
 }

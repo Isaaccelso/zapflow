@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, setSetting, uid } from './db.mjs';
+import { configureWhatsMiauWebhook, getWhatsMiauConnectionState, requestWhatsMiau, setWhatsMiauConnectionState } from './whatsmiau.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -111,6 +112,21 @@ export const CONNECTION_GROUPS = [
           { id: 'url', rotulo: 'URL da Evolution', tipo: 'url', exemplo: 'https://evolution.seudominio.com' },
           { id: 'apiKey', rotulo: 'API key', secreto: true },
           { id: 'instancia', rotulo: 'Nome da instância', exemplo: 'zapflow' },
+        ],
+      },
+      {
+        id: 'whatsmiau',
+        nome: 'WhatsMiau (self-hosted)',
+        resumo: 'Servidor self-hosted compatível com a API Evolution. Conecta à instância existente, envia mensagens e recebe conversas pelo webhook. Integração não oficial, sujeita às regras e aos bloqueios do WhatsApp.',
+        naoOficial: true,
+        riscoBan: true,
+        badge: 'Self-hosted · Não oficial',
+        ondePegar: { texto: 'WhatsMiau no GitHub', link: 'https://github.com/whatsmiau/whatsmiau' },
+        campos: [
+          { id: 'url', rotulo: 'URL base do WhatsMiau', tipo: 'url', exemplo: 'https://whatsmiau.seudominio.com', dica: 'Informe o endereço do servidor. O ZapFlow adiciona /v1 às rotas da API.' },
+          { id: 'apiKey', rotulo: 'API key', secreto: true },
+          { id: 'instancia', rotulo: 'ID da instância', exemplo: 'ID informado pelo WhatsMiau' },
+          { id: 'webhookToken', rotulo: 'Token do webhook', secreto: true, opcional: true, dica: 'Opcional. Se ficar vazio, o ZapFlow gera um token exclusivo ao configurar o webhook.' },
         ],
       },
       {
@@ -695,6 +711,19 @@ export function getDecryptedConnectionConfig(groupId, providerId) {
   return out;
 }
 
+export function saveConnectionSecret(groupId, providerId, fieldId, value) {
+  const provider = CONNECTION_GROUPS.find((x) => x.id === groupId)?.provedores.find((x) => x.id === providerId);
+  const field = provider?.campos.find((x) => x.id === fieldId && x.secreto);
+  if (!field) throw new Error('Campo secreto de conexão inválido.');
+  const store = readConnectionsStore();
+  if (!store.providers[groupId]) store.providers[groupId] = {};
+  store.providers[groupId][providerId] = {
+    ...(store.providers[groupId][providerId] || {}),
+    [fieldId]: encryptSecret(value),
+  };
+  writeConnectionsStore(store);
+}
+
 export function readSystemConfig() {
   const saved = getSetting('system_config', null);
   if (!saved) return { ...DEFAULT_SYSTEM_CONFIG };
@@ -811,6 +840,7 @@ function buildConnectionsSummary(deps, req) {
     stripe: [`${base}/api/webhooks/stripe`],
     asaas: [`${base}/api/webhooks/asaas`],
     evolution: [`${base}/api/webhooks/evolution`],
+    whatsmiau: [`${base}/api/webhooks/whatsmiau`],
     meta: [`${base}/api/webhooks/meta`],
     zapi: [`${base}/api/webhooks/zapi`],
   };
@@ -945,6 +975,42 @@ export function registerSystemRoutes(app, deps) {
     res.json({ ok: true, ...buildConnectionsSummary(deps, req) });
   });
 
+  app.post('/api/system/connections/whatsapp/whatsmiau/connect', async (_req, res) => {
+    try {
+      const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
+      const { instancia } = cfg;
+      const data = await requestWhatsMiau(cfg, `/instance/connect/${encodeURIComponent(instancia)}`);
+      const connected = Boolean(data?.connected || data?.state === 'open' || data?.instance?.state === 'open');
+      setWhatsMiauConnectionState(cfg, connected ? 'open' : data?.state || data?.instance?.state || 'connecting');
+      const base64 = String(data?.base64 || '');
+      const qrDataUrl = base64
+        ? (base64.startsWith('data:') ? base64 : `data:image/png;base64,${base64}`)
+        : '';
+      return res.json({
+        ok: true,
+        connected,
+        qrDataUrl,
+        message: connected ? `Instância ${instancia} já está conectada.` : 'QR Code solicitado ao WhatsMiau.',
+      });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'Não foi possível conectar ao WhatsMiau.' });
+    }
+  });
+
+  app.post('/api/system/connections/whatsapp/whatsmiau/webhook', async (req, res) => {
+    try {
+      const saved = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
+      const webhookToken = saved.webhookToken || crypto.randomBytes(32).toString('hex');
+      if (!saved.webhookToken) saveConnectionSecret('whatsapp', 'whatsmiau', 'webhookToken', webhookToken);
+      const cfg = { ...saved, webhookToken };
+      const webhookUrl = `${getBaseUrl(req)}/api/webhooks/whatsmiau`;
+      await configureWhatsMiauWebhook(cfg, webhookUrl, webhookToken);
+      return res.json({ ok: true, webhookUrl, message: 'Webhook de mensagens configurado no WhatsMiau.' });
+    } catch (err) {
+      return res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'Não foi possível configurar o webhook WhatsMiau.' });
+    }
+  });
+
   app.post('/api/system/connections/:group/:provider/test', async (req, res) => {
     const { group: groupId, provider: providerId } = req.params;
     try {
@@ -957,6 +1023,12 @@ export function registerSystemRoutes(app, deps) {
         const wa = deps.getWhatsAppStatus();
         if (wa.status === 'connected') return res.json({ ok: true, message: `Conectado como ${wa.connectedUser?.name || 'WhatsApp'}.` });
         return res.json({ ok: false, error: 'WhatsApp Baileys desconectado. Gere o QR Code para parear.' });
+      }
+      if (groupId === 'whatsapp' && providerId === 'whatsmiau') {
+        const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
+        const { state } = await getWhatsMiauConnectionState(cfg);
+        if (state === 'open') return res.json({ ok: true, message: `WhatsMiau conectado: instância ${cfg.instancia}.` });
+        return res.json({ ok: false, error: `API acessível, mas a instância ${cfg.instancia} está ${state || 'desconectada'}. Gere o QR Code para parear.` });
       }
       if (groupId === 'ia') {
         const { testConsultAiConnection } = await import('./ai.mjs');
