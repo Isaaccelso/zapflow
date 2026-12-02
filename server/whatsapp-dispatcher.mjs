@@ -1,4 +1,4 @@
-import { observeOperation, enrich, recordFailure, providerName, describeError } from './observability.mjs';
+import { observeOperation, enrich, recordFailure, recordOperation, providerName, describeError } from './observability.mjs';
 import crypto from 'crypto';
 import { getSetting, setSetting } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
@@ -74,6 +74,7 @@ async function dispatchWhatsAppText(phone, text) {
       });
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok) {
+        recordOperation({ operation: 'whatsapp.provider_response', provider: 'meta', outcome: 'error', error: { code: 'UPSTREAM_HTTP_' + resp.status, upstream_status: resp.status } });
         return {
           sent: false,
           provider: 'meta',
@@ -256,6 +257,7 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
 
   // Official Meta Cloud API Webhook Receiver (+ generic JSON webhook for Evolution/Z-API/WAHA)
   app.post('/api/whatsapp/webhook', async (req, res) => {
+    enrich({ operation: 'webhook.receive', auth_stage: 'provider_webhook' });
     try {
       const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
       const sig = req.headers['x-hub-signature-256'];
@@ -265,14 +267,17 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
       if (cfg.appSecret && sig && req.body) {
         const expected = 'sha256=' + crypto.createHmac('sha256', cfg.appSecret).update(req.rawBody || Buffer.from(JSON.stringify(req.body))).digest('hex');
         if (String(sig).length !== expected.length || !crypto.timingSafeEqual(Buffer.from(String(sig)), Buffer.from(expected))) {
+          enrich({ auth_outcome: 'rejected', error: { code: 'WEBHOOK_SIGNATURE_INVALID' } });
           return res.status(401).json({ error: 'Assinatura X-Hub-Signature-256 inválida.' });
         }
         signedByMeta = true;
       }
       if (!signedByMeta && !hasValidWebhookToken(req)) {
+        enrich({ auth_outcome: 'rejected', error: { code: 'WEBHOOK_TOKEN_INVALID' } });
         return res.status(401).json({ error: 'Webhook sem assinatura da Meta e sem token válido. Use a URL mostrada em Conexões → WhatsApp.' });
       }
 
+      enrich({ auth_outcome: 'accepted' });
       const body = req.body || {};
       // 1) Official Meta Cloud API payload
       if (Array.isArray(body.entry)) {
@@ -343,7 +348,10 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
   app.post('/api/webhooks/whatsmiau', async (req, res) => {
     enrich({ operation: 'webhook.receive', provider: 'whatsmiau', auth_stage: 'provider_webhook' });
     try {
-      if (getActiveWhatsAppProvider() !== 'whatsmiau') return res.status(200).json({ ok: true, ignored: true });
+      if (getActiveWhatsAppProvider() !== 'whatsmiau') {
+        enrich({ ignored_reason: 'INACTIVE_PROVIDER', active_provider: providerName(getActiveWhatsAppProvider()) });
+        return res.status(200).json({ ok: true, ignored: true });
+      }
       const cfg = getDecryptedConnectionConfig('whatsapp', 'whatsmiau');
       const expected = Buffer.from(`Bearer ${cfg.webhookToken || ''}`);
       const provided = Buffer.from(String(req.headers.authorization || ''));
@@ -353,15 +361,20 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
       }
       const body = req.body || {};
       const event = String(body.event || '').toLowerCase().replace(/_/g, '.');
-      if (event && event !== 'messages.upsert') return res.status(200).json({ ok: true, ignored: true });
+      if (event && event !== 'messages.upsert') {
+        enrich({ auth_outcome: 'accepted', webhook_event: ['connection.update','messages.update','send.message','qrcode.updated'].includes(event) ? event : 'other', ignored_reason: 'UNSUPPORTED_EVENT' });
+        return res.status(200).json({ ok: true, ignored: true });
+      }
 
       const items = Array.isArray(body.data) ? body.data : [body.data || body];
       let processed = 0;
+      const ignored = { own_message: 0, group_or_broadcast: 0, unsupported_message: 0, no_handler: 0, duplicate_message: 0 };
       enrich({ auth_outcome: 'accepted', webhook_event: 'messages.upsert', received_count: items.length });
       for (const item of items) {
         const key = item?.key || {};
         const remoteJid = String(key.remoteJid || item?.remoteJid || '');
-        if (key.fromMe === true || item?.fromMe === true || /@(g\.us|newsletter)$/.test(remoteJid) || remoteJid === 'status@broadcast') continue;
+        if (key.fromMe === true || item?.fromMe === true) { ignored.own_message++; continue; }
+        if (/@(g\.us|newsletter)$/.test(remoteJid) || remoteJid === 'status@broadcast') { ignored.group_or_broadcast++; continue; }
         const phone = cleanDigits(remoteJid || item?.phone || item?.from);
         const message = item?.message || {};
         const text =
@@ -374,18 +387,20 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
           message.listResponseMessage?.title ||
           '';
         if (phone && text && typeof onIncomingMessage === 'function') {
-          await onIncomingMessage({
+          const result = await onIncomingMessage({
             phone,
             name: item?.pushName || phone,
             text: String(text),
             waId: key.id || item?.id || undefined,
             provider: 'whatsmiau',
           });
-          processed += 1;
+          if (result?.duplicate) ignored.duplicate_message++;
+          else processed += 1;
           enrich({ processed_count: processed });
-        }
+        } else if (!phone || !text) ignored.unsupported_message++;
+        else ignored.no_handler++;
       }
-      enrich({ processed_count: processed, ignored_count: items.length - processed });
+      enrich({ processed_count: processed, ignored_count: items.length - processed, ignored_breakdown: ignored, ignored: processed === 0 });
       return res.status(200).json({ ok: true, provider: 'whatsmiau' });
     } catch (err) {
       recordFailure('webhook.whatsmiau', err);

@@ -25,3 +25,10 @@ Procure por outcome=error, error.code, request_id, contact_id, provider ou mcp_t
 Teste de regressão: npm run test:logging. Validar também em staging com envio WhatsApp, webhook inválido, erro MCP e teste de provedor.
 
 As chamadas WhatsMiau propagam X-Request-ID e preservam o status HTTP externo sem gravar a URL, o corpo ou os headers do provedor. Ações assíncronas do Baileys possuem evento canônico próprio.
+
+## Fluxos internos adicionais
+
+- IA: ai.completion registra provedor, IDs internos, tokens quando disponíveis, falhas sem chave, erros, retries e fallback de resposta. Prompts e respostas não são registrados.
+- WhatsApp: whatsapp.inbound, whatsapp.auto_reply e whatsapp.ai_reply explicitam a regra e o resultado retornado, incluindo false sem exceção. Webhooks WhatsMiau registram motivos de descarte, contagens e validação do destinatário sem registrar telefone ou JID.
+- MCP: registra falhas de autenticação por motivo, resultado da ferramenta e divergência entre o provedor configurado e Baileys usado pelo envio MCP. A seleção do provedor e o comportamento do envio não são alterados neste PR.
+- Eventos ignorados de webhook são distintos de sucesso operacional. Um retorno HTTP 200 não prova envio ou entrega; provider_message_id_present indica apenas a presença de ID na resposta.

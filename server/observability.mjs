@@ -23,17 +23,17 @@ export const logger = pino({
     instance_id: env.INSTANCE_ID || hostname(), node_version: process.version,
   },
 });
-const providers = new Set(['meta','evolution','whatsmiau','zapi','uazapi','waha','baileys','openai','anthropic','gemini','openrouter','ollama','groq','agentes_chat','agentes-chat','deepseek','mistral','xai','google','custom','elevenlabs','pix_manual','mcp']);
+const providers = new Set(['meta','evolution','whatsmiau','zapi','uazapi','waha','baileys','openai','anthropic','gemini','openrouter','ollama','groq','agentes_chat','agentes-chat','deepseek','mistral','xai','grok','google','custom','elevenlabs','pix_manual','mcp']);
 export const providerName = value => providers.has(value) ? value : 'other';
-export const internalId = value => typeof value === 'string' && /^(?:cnt|msg|ag|ord|exp|usr|prop|exec|prod|prj|inv)_[a-zA-Z0-9_-]{1,80}$/.test(value) ? value : undefined;
+export const internalId = value => typeof value === 'string' && /^(?:cnt|msg|ag|ord|exp|usr|prop|exec|prod|prj|inv|aiexec)_[a-zA-Z0-9_-]{1,80}$/.test(value) ? value : undefined;
 const codePattern = /^(?:[A-Z][A-Z0-9_]{1,63}|-?\d{1,6})$/;
 const code = value => codePattern.test(String(value ?? '')) ? String(value) : undefined;
 // Never copy provider text, request bodies, URLs, credentials or arbitrary exception messages into logs.
 export function describeError(value, fallback = 'OPERATION_FAILED') {
   const raw = typeof value === 'string' ? value : typeof value?.message === 'string' ? value.message : '';
-  const upstream = Number(value?.upstreamStatus);
+  const upstream = Number(value?.upstreamStatus ?? value?.statusCode ?? value?.status);
   const status = upstream >= 400 && upstream <= 599 ? String(upstream) : raw.match(/\bHTTP\s+([45]\d\d)\b/i)?.[1];
-  const category = /timeout|timed?\s*out|tempo limite|ETIMEDOUT|AbortError/i.test(raw) ? 'TIMEOUT'
+  const category = value?.name === 'TimeoutError' || value?.name === 'AbortError' || /timeout|timed?\s*out|tempo limite|ETIMEDOUT|AbortError/i.test(raw) ? 'TIMEOUT'
     : /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|fetch failed|erro de rede/i.test(raw) ? 'NETWORK_ERROR'
     : /desconectad|não conectado|not connected/i.test(raw) ? 'DISCONNECTED'
     : /token|assinatura|credencia|unauthorized|autenticação/i.test(raw) ? 'AUTHENTICATION_ERROR'
@@ -70,6 +70,12 @@ export function recordOperation(entry) {
     logger[entry.outcome === 'error' ? 'error' : 'info']({ event: 'operation.completed', request_id: ctx?.event.request_id || randomUUID(), ...entry });
   }
 }
+export function summarizeResult(result, fallback = 'BUSINESS_OPERATION_FAILED') {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return {};
+  const sent = result.sent ?? result.sentViaWhatsApp;
+  const failed = result.ok === false || result.success === false || sent === false || Boolean(result.error);
+  return { ...(typeof sent === 'boolean' ? { sent } : {}), ...(failed ? { outcome: 'error', error: describeError(result.error || result.reason, fallback) } : {}) };
+}
 export async function observeOperation(operation, fields, fn, summarize = () => ({})) {
   const active = storage.getStore();
   if (!active || active.done) {
@@ -105,7 +111,7 @@ export async function observeOperation(operation, fields, fn, summarize = () => 
 const pollingPaths = new Set(['/api/whatsapp/status','/api/auth/status','/api/health','/api/bootstrap']);
 const staticPaths = new Set(['/mcp','/api/webhooks/whatsmiau','/api/webhooks/evolution','/api/whatsapp/webhook','/api/agentes-chat/webhook','/t/collect','/t/sdk.js']);
 export function shouldKeep(event, random = Math.random) {
-  if (event.outcome !== 'success' || event.status_code >= 400 || event.duration_ms >= slowMs || event.force_keep) return true;
+  if (!['success','ignored'].includes(event.outcome) || event.status_code >= 400 || event.duration_ms >= slowMs || event.force_keep) return true;
   if (!['GET','HEAD','OPTIONS'].includes(event.method)) return true;
   return random() < (pollingPaths.has(event.path) ? pollingRate : sampleRate);
 }
@@ -142,6 +148,7 @@ export function wideEventMiddleware(req, res, next) {
     if (aborted) event.error ||= { code: 'CLIENT_DISCONNECTED' };
     if (event.status_code >= 400) event.error ||= { code: 'HTTP_' + event.status_code };
     event.outcome = event.error ? 'error' : 'success';
+    if (event.ignored === true && event.outcome === 'success') event.outcome = 'ignored';
     if (req.authType === 'bearer' || req.authType === 'session') event.auth_type = req.authType;
     const userId = internalId(req.authUser?.id);
     if (userId) event.user_id = userId;

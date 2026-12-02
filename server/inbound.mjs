@@ -1,4 +1,4 @@
-import { enrich, internalId, recordFailure } from './observability.mjs';
+import { enrich, internalId, observeOperation, summarizeResult } from './observability.mjs';
 // Entrada única de mensagens do WhatsApp (Baileys/QR e API oficial/webhook).
 // Salva o contato e a mensagem, roda a resposta automática por regras
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
@@ -111,13 +111,10 @@ export function pickRuleReply({ text, name, isNew, lastAutoAt }) {
 const lastAuto = new Map(); // contactId -> timestamp da última automática de horário
 
 // Envia sem derrubar o fluxo, mas devolve o resultado (o erro não some).
-async function sendSafely(send, text) {
+async function sendSafely(send, text, operation, fields) {
   try {
-    const result = (await send(text)) || {};
-    if (result.sent === false || result.sentViaWhatsApp === false) recordFailure('whatsapp.reply', result.reason || 'Não enviada pelo WhatsApp.');
-    return result;
+    return await observeOperation(operation, fields, async () => (await send(text)) || {}, result => summarizeResult(result, 'WHATSAPP_REPLY_FAILED'));
   } catch (err) {
-    recordFailure('whatsapp.reply', err);
     return { sent: false, reason: err?.message || 'Erro ao enviar.' };
   }
 }
@@ -136,7 +133,11 @@ function recordSendResult(messageId, result) {
 /**
  * @param {{ phone: string, name?: string, text: string, waId?: string, send: (text: string) => Promise<any> }} input
  */
-export async function handleInboundMessage({ phone, name, text, waId, send }) {
+export async function handleInboundMessage(input) {
+  return observeOperation('whatsapp.inbound', {}, () => handleInboundMessageInternal(input), result => result?.duplicate ? { outcome: 'ignored', reason: 'DUPLICATE_MESSAGE' } : result ? { contact_id: internalId(result.contactId), auto_reply_rule: result.rule?.kind || null, ai_reply: Boolean(result.ai) } : { outcome: 'ignored', reason: 'EMPTY_MESSAGE' });
+}
+
+async function handleInboundMessageInternal({ phone, name, text, waId, send }) {
   const clean = String(phone || '').replace(/\D/g, '');
   const body = String(text || '').trim();
   if (!clean || !body) return null;
@@ -172,7 +173,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send }) {
     db.prepare(
       "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'ai', 'Resposta automática', ?, ?, ?)"
     ).run(ruleMsgId, contact.id, rule.text, JSON.stringify({ automatica: true, regra: rule.kind }), new Date().toISOString());
-    recordSendResult(ruleMsgId, await sendSafely(send, rule.text));
+    recordSendResult(ruleMsgId, await sendSafely(send, rule.text, 'whatsapp.auto_reply', { contact_id: internalId(contact.id), message_id: internalId(ruleMsgId), rule: rule.kind }));
     // Boas-vindas não bloqueia a IA; palavra-chave e fora do horário sim.
     if (rule.kind !== 'boas-vindas') return { contactId: contact.id, rule };
   }
@@ -181,7 +182,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send }) {
   const aiCfg = getSetting('ai_config', {});
   if (cfg.aiFallback && aiCfg.autoReply !== false) {
     const reply = await processIncomingMessage(contact.id, body, clientMessageId); // já salva a mensagem da IA
-    if (reply?.replyText) recordSendResult(reply.messageId, await sendSafely(send, reply.replyText));
+    if (reply?.replyText) recordSendResult(reply.messageId, await sendSafely(send, reply.replyText, 'whatsapp.ai_reply', { contact_id: internalId(contact.id), message_id: internalId(reply.messageId) }));
     return { contactId: contact.id, rule, ai: Boolean(reply?.replyText) };
   }
   return { contactId: contact.id, rule };
