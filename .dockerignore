@@ -1,0 +1,15 @@
+.git
+.github
+.gitignore
+.env
+.env.*
+!.env.example
+data
+dist
+node_modules
+npm-debug.log*
+README*
+docs
+scripts
+*.sqlite
+*.sqlite-*
