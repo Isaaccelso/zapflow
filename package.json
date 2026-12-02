@@ -7,9 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "start": "node server/index.mjs"
+    "start": "node --import ./server/instrument.mjs server/index.mjs"
   },
   "dependencies": {
+    "@sentry/node": "^11.23.0",
     "@sentry/react": "^11.23.0",
     "@whiskeysockets/baileys": "^6.7.16",
     "@xyflow/react": "^12.6.0",

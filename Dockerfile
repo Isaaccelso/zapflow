@@ -30,4 +30,4 @@ EXPOSE 4180
 USER node
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD node -e "const s=require('node:net').connect(4180,'127.0.0.1');s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),4000)"
-CMD ["node", "server/index.mjs"]
+CMD ["node", "--import", "./server/instrument.mjs", "server/index.mjs"]

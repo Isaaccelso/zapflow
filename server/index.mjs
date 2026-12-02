@@ -1,4 +1,5 @@
 import express from 'express';
+import * as Sentry from '@sentry/node';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1596,16 +1597,17 @@ app.post('/api/packs/nutri', (req, res) => res.json(runNutriAssessment(req.body 
 // --- Static frontend ---
 // Unknown API routes must never fall through to the SPA's HTML document.
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Rota de API não encontrada. Reinicie o servidor do ZapFlow e atualize a página.' }));
-app.use('/api', (error, _req, res, _next) => {
-  console.error('[ZapFlow API]', error.message);
-  res.status(error.status || 500).json({ error: error.status === 400 ? 'Dados inválidos na solicitação.' : 'Não foi possível salvar. Consulte o terminal do servidor.' });
-});
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('/{*splat}', (_req, res) => {
     res.sendFile(path.join(DIST_DIR, 'index.html'));
   });
 }
+Sentry.setupExpressErrorHandler(app);
+app.use('/api', (error, _req, res, _next) => {
+  console.error('[ZapFlow API]', error.message);
+  res.status(error.status || 500).json({ error: error.status === 400 ? 'Dados inválidos na solicitação.' : 'Não foi possível salvar. Consulte o terminal do servidor.' });
+});
 
 const HOST = process.env.HOST || '0.0.0.0';
 app.listen(PORT, HOST, () => {
