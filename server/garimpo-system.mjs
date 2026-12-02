@@ -124,7 +124,7 @@ export const CONNECTION_GROUPS = [
         badge: 'Self-hosted · Não oficial',
         ondePegar: { texto: 'WhatsMiau no GitHub', link: 'https://github.com/whatsmiau/whatsmiau' },
         campos: [
-          { id: 'url', rotulo: 'URL base do WhatsMiau', tipo: 'url', exemplo: 'https://whatsmiau.seudominio.com', dica: 'Informe o endereço do servidor. O ZapFlow adiciona /v1 às rotas da API.' },
+          { id: 'url', rotulo: 'URL base do WhatsMiau', tipo: 'url', exemplo: 'https://whatsmiau.seudominio.com', dica: 'Informe o endereço do servidor. O ZapFlow usa a API v2 do WhatsMiau.' },
           { id: 'apiKey', rotulo: 'API key', secreto: true },
           { id: 'instancia', rotulo: 'ID da instância', exemplo: 'ID informado pelo WhatsMiau' },
           { id: 'webhookToken', rotulo: 'Token do webhook', secreto: true, opcional: true, dica: 'Opcional. Se ficar vazio, o ZapFlow gera um token exclusivo ao configurar o webhook.' },
