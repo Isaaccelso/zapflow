@@ -177,6 +177,7 @@ const PROVIDER_MONOGRAM: Record<string, string> = {
   deepseek: 'DS',
   openrouter: 'OR',
   ollama: '</>',
+  agentes_chat: 'AC',
   builtin: 'BR',
   elevenlabs: '11',
   voicestudio: 'VS',
@@ -930,6 +931,27 @@ export function ConnectionsHub({
                     onClick={() => copyText(`${window.location.origin}/api/whatsapp/webhook`, 'URL do Webhook Meta')}
                   >
                     <Copy size={14} /> Copiar Webhook
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeGroup.id === 'ia' && activeProvider.id === 'agentes_chat' && (
+              <div className="sys-native-box">
+                <div className="sys-native-row">
+                  <div>
+                    <strong>Preparar o agente no Agentes Chat</strong>
+                    <p>O app ZapFlow precisa ter leitura e publicação em um canal atendido pelo agente escolhido. Configure a audiência do agente para aceitar mensagens de apps de integração. Se o canal tiver mais agentes, preencha o ID permitido para aceitar só as respostas do agente certo.</p>
+                    <p>Para usar webhook, configure esta URL no app ZapFlow em Configurações → Conectores → Integrações:</p>
+                    <p className="mono" style={{ marginTop: 4 }}>{`${window.location.origin}/api/agentes-chat/webhook`}</p>
+                    <p>Instale no agente a skill <strong>ZapFlow CRM</strong> disponível em <code>docs/skills/agentes-chat-zapflow.md</code>. Ela explica como atender solicitações usando o contexto e o formato enviados pelo CRM.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => copyText(`${window.location.origin}/api/agentes-chat/webhook`, 'URL do webhook Agentes Chat')}
+                  >
+                    <Copy size={14} /> Copiar URL
                   </button>
                 </div>
               </div>

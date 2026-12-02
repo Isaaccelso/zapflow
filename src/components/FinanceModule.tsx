@@ -525,7 +525,7 @@ export function FinanceModule({
   const accountsList: any[] = ov?.accounts || [];
   const cashSeries: any[] = ov?.cashflowSeries || [];
   const aiCfg = bootstrapData?.aiConfig || {};
-  const hasAiKey = Boolean(aiCfg.apiKey || aiCfg.provider === 'ollama');
+  const hasAiKey = Boolean(aiCfg.apiKey || aiCfg.provider === 'ollama' || aiCfg.provider === 'agentes_chat');
   const pendingReceivables = (ov?.entries || []).filter((e: any) => e.entry_type === 'income' && !['paid', 'refunded', 'canceled'].includes(e.status));
   const pendingPayables = (ov?.entries || []).filter((e: any) => e.entry_type === 'expense' && !['paid', 'refunded', 'canceled'].includes(e.status));
   const expiringContracts = (ov?.contracts || []).filter((c: any) => c.expiringSoon || c.expired);

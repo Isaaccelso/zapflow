@@ -46,6 +46,7 @@ import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStag
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
+import { handleAgentesChatWebhook } from './agentes-chat.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -77,8 +78,10 @@ app.use(strictCorsMiddleware);
 const captureTrackingBody = (req, _res, buffer) => {
   if (req.path === '/t/collect') req.trackingRawBody = buffer;
   if (req.path === '/api/whatsapp/webhook') req.rawBody = buffer; // assinatura da Meta é sobre os bytes crus
+  if (req.path === '/api/agentes-chat/webhook') req.rawBody = buffer;
 };
 app.use(express.json({ limit: '10mb', verify: captureTrackingBody }));
+app.post('/api/agentes-chat/webhook', handleAgentesChatWebhook);
 registerAuthRoutes(app);
 app.use(requireAuthMiddleware);
 
@@ -322,7 +325,7 @@ app.get('/api/bootstrap', async (req, res) => {
     voiceConfig: getVoiceConfig(),
     voiceStatus,
     pixConfig: pixCfg,
-    aiConfig: { ...aiCfg, hasKey: Boolean(aiCfg.apiKey), apiKey: aiCfg.apiKey ? '••••••••' + aiCfg.apiKey.slice(-4) : '' },
+    aiConfig: { ...aiCfg, hasKey: Boolean(aiCfg.apiKey || aiCfg.provider === 'ollama' || aiCfg.provider === 'agentes_chat'), apiKey: aiCfg.apiKey ? '••••••••' + aiCfg.apiKey.slice(-4) : '' },
     consultAi: getConsultAiStatus(),
     systemConfig: readSystemConfig(),
     workspace: getSetting('workspace_profile', {}),
@@ -1047,7 +1050,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
       cid, contact.id, 'client', text, now
     );
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-    const aiReply = await processIncomingMessage(contact.id, text);
+    const aiReply = await processIncomingMessage(contact.id, text, cid);
     return res.json({ ok: true, simulated: true, aiReply });
   }
 

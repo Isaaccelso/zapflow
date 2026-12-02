@@ -240,7 +240,7 @@ export function computeUnifiedMetrics({
   const activeAgentsCount = agents.filter((a) => Number(a.active) === 1).length;
   const customToolsCount = safeTableCount('SELECT COUNT(*) as c FROM custom_tools WHERE active = 1');
   const aiCfg = getSetting('ai_config', {});
-  const aiConfigured = Boolean(aiCfg?.apiKey || aiCfg?.provider === 'ollama');
+  const aiConfigured = Boolean(aiCfg?.apiKey || aiCfg?.provider === 'ollama' || aiCfg?.provider === 'agentes_chat');
   const waConnected = whatsappStatus?.status === 'connected';
   const voiceReady = Boolean(voiceStatus?.builtinReady || voiceStatus?.ready || voiceStatus?.online);
   const gcalConnected = Boolean(googleCalendarStatus?.connected);

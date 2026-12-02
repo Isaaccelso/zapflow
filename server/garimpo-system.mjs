@@ -232,6 +232,19 @@ export const CONNECTION_GROUPS = [
           { id: 'modelo', rotulo: 'Modelo', exemplo: 'llama3.2' },
         ],
       },
+      {
+        id: 'agentes_chat',
+        nome: 'Agentes Chat',
+        resumo: 'Use um agente do agentes.chat como provedor, sem chave de API de modelo.',
+        ondePegar: { texto: 'Configurações → Conectores → Integrações', link: 'https://agents.isaaccelso.com.br' },
+        campos: [
+          { id: 'url', rotulo: 'URL do Agentes Chat', tipo: 'url', exemplo: 'https://agents.isaaccelso.com.br' },
+          { id: 'chave', rotulo: 'Token do app (agi_)', secreto: true, exemplo: 'agi_…' },
+          { id: 'canal', rotulo: 'ID do canal autorizado', exemplo: 'UUID do canal' },
+          { id: 'webhookSecret', rotulo: 'Segredo do webhook (whsec_)', secreto: true, opcional: true, dica: 'Opcional. Configure o webhook do app ZapFlow no Agentes Chat para respostas mais rápidas.' },
+          { id: 'agentId', rotulo: 'ID do agente permitido', opcional: true, dica: 'Opcional. Respostas de outros agentes serão ignoradas.' },
+        ],
+      },
     ],
   },
   {
@@ -811,9 +824,9 @@ function syncToNativeConfig(groupId, providerId, plainValues) {
     setSetting('ai_config', {
       ...prev,
       provider: providerId,
-      model: plainValues.modelo || prev.model || 'gpt-5-mini',
-      apiKey: plainValues.chave !== undefined ? plainValues.chave : prev.apiKey,
-      baseUrl: plainValues.url || prev.baseUrl || '',
+      model: providerId === 'agentes_chat' ? 'agentes-chat-agent' : plainValues.modelo || prev.model || 'gpt-5-mini',
+      apiKey: providerId === 'agentes_chat' ? '' : plainValues.chave !== undefined ? plainValues.chave : prev.apiKey,
+      baseUrl: providerId === 'agentes_chat' ? '' : plainValues.url || prev.baseUrl || '',
     });
   } else if (groupId === 'checkout' && providerId === 'pix_manual') {
     const prev = getSetting('pix_config', { key: '', merchantName: 'ZAPFLOW', city: 'SAO PAULO' });
