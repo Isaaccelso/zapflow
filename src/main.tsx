@@ -1,10 +1,19 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import * as Sentry from '@sentry/react';
 import App from './App';
 import './styles.css';
 
+Sentry.init({
+  dsn: 'https://d8b2ffa6b79943508ebe253977e1d3da@rustrak.isaaccelso.com.br/1',
+});
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <Sentry.ErrorBoundary
+      fallback={<main role="alert">O ZapFlow encontrou um erro inesperado. Atualize a página para tentar novamente.</main>}
+    >
+      <App />
+    </Sentry.ErrorBoundary>
   </React.StrictMode>
 );
