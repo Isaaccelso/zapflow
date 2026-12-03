@@ -763,19 +763,19 @@ export const TOOL_DEFS = [
   {
     id: 'call_public_api',
     name: 'call_public_api',
-    description: 'Executa uma API do catálogo pelo id (CNPJ, CEP, domínio, DataJud, etc.).',
+    description: 'Executa uma API do catálogo pelo id (CNPJ, CEP, domínio, DataJud, etc.). Para cat_ssl_check, force=true ignora o cache e revalida o TLS.',
     category: 'apis',
     module: 'apis',
-    params: { id: 'string', input: 'string?' },
+    params: { id: 'string', input: 'string?', force: 'boolean?' },
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string' }, input: { type: 'string' } },
+      properties: { id: { type: 'string' }, input: { type: 'string' }, force: { type: 'boolean' } },
       required: ['id'],
     },
     outputSchema: { preview: 'string', status: 'number' },
     permissions: ['read'],
     risk: 'medium',
-    timeoutMs: 15000,
+    timeoutMs: 22000,
     available: true,
   },
   {
@@ -1359,7 +1359,7 @@ async function executeToolBody(name, args, { allowSensitive }) {
       };
     case 'call_public_api': {
       if (!args.id) return { ok: false, error: 'id da API obrigatório.' };
-      const hit = await hitCatalog(String(args.id), args.input ?? '');
+      const hit = await hitCatalog(String(args.id), args.input ?? '', { force: args.force === true });
       return {
         ok: Boolean(hit.ok),
         data: {

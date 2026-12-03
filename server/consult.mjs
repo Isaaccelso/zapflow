@@ -45,6 +45,8 @@ import { getLiveMindMap, rebuildKnowledgeGraph } from './intel/graph.mjs';
 import { reindexConsultFts } from './intel/search.mjs';
 import { reason, isCrmish, interpret } from './intel/reasoner.mjs';
 import { groundContext, isFollowUpQuestion } from './intel/session-context.mjs';
+import { checkSsl } from './ssl-check.mjs';
+import { safeFetch } from './net-guard.mjs';
 
 function packOut(payload, step) {
   return humanizeConsultPayload(attachMethodMeta(payload, step));
@@ -123,6 +125,7 @@ async function fetchPageMeta(url) {
     const { res: r, url: finalUrl } = await safeFetch(url, {
       headers: { 'User-Agent': UA, Accept: 'text/html' },
       signal: AbortSignal.timeout(10000),
+      timeoutMs: 10000,
       maxBytes: 2 * 1024 * 1024,
     });
     const html = await r.text();
@@ -144,7 +147,14 @@ async function fetchPageMeta(url) {
       desc: desc.slice(0, 320),
     };
   } catch (err) {
-    return { ok: false, ms: Date.now() - started, error: err.message, url };
+    return {
+      ok: false,
+      ms: Date.now() - started,
+      error: err.message,
+      errorCode: err.code || err.cause?.code || null,
+      errorCauseCode: err.cause?.code || null,
+      url,
+    };
   }
 }
 
@@ -201,7 +211,7 @@ async function probeBrandOnline(subject) {
     const [rdapBr, rdapCom, ssl] = await Promise.all([
       hitCatalog('cat_registrobr', host),
       hitCatalog('cat_rdap_com', host),
-      hitCatalog('cat_crtsh', host),
+      hitCatalog('cat_ssl_check', host),
     ]);
     for (const r of [rdapBr, rdapCom, ssl]) {
       if (r?.ok) sources.push({ name: r.toolName, ms: r.ms, note: host });
@@ -211,6 +221,7 @@ async function probeBrandOnline(subject) {
       rdapCom?.json?.status ||
       null;
     if (status) blocks.push(`RDAP · ${host}: ${Array.isArray(status) ? status.join(', ') : status}`);
+    if (ssl?.json) blocks.push(`TLS · ${host}\n${formatSslResult(ssl.json)}`);
   }
 
   // Wikipedia EN se PT falhou depois
@@ -537,10 +548,35 @@ async function runWhoIs(subjectRaw) {
 
 const UA = 'ZapFlowOS/1.0 Consulta (+https://zapflow.local)';
 
-async function hitCatalog(id, input = '') {
+async function hitCatalog(id, input = '', { force = false } = {}) {
   const tool = PUBLIC_API_CATALOG.find((c) => c.id === id);
   if (!tool) return { ok: false, error: `Ferramenta ${id} não encontrada.` };
   const param = String(input ?? tool.sampleInput ?? '').trim();
+  if (id === 'cat_ssl_check') {
+    if (!param) {
+      return {
+        ok: false,
+        toolId: id,
+        toolName: tool.name,
+        error: 'Informe o domínio ou a URL do site para validar o TLS.',
+        needInput: true,
+        sampleInput: 'exemplo.com.br',
+      };
+    }
+    const started = Date.now();
+    const json = await checkSsl(param, { force });
+    return {
+      ok: true,
+      status: 200,
+      ms: Date.now() - started,
+      url: `tls://${json.domain}${json.port ? `:${json.port}` : ''}`,
+      toolId: id,
+      toolName: tool.name,
+      json,
+      text: JSON.stringify(json),
+      input: param,
+    };
+  }
   if (String(tool.url).includes('{{input}}') && !param) {
     return {
       ok: false,
@@ -581,11 +617,14 @@ async function hitCatalog(id, input = '') {
       input: param,
     };
   } catch (err) {
+    const causeCode = typeof err?.cause?.code === 'string' ? err.cause.code : null;
     return {
       ok: false,
       toolId: id,
       toolName: tool.name,
       error: err.message,
+      errorCode: typeof err?.code === 'string' ? err.code : causeCode,
+      errorCauseCode: causeCode,
       ms: Date.now() - started,
       input: param,
     };
@@ -610,6 +649,38 @@ function clip(s, n = 90) {
 
 function lines(...parts) {
   return parts.filter((p) => p != null && String(p).trim() !== '').join('\n');
+}
+
+function formatSslResult(result = {}) {
+  const labels = {
+    valid: 'válido',
+    expiring_soon: 'válido, vence em até 30 dias',
+    expired: 'certificado expirado',
+    not_yet_valid: 'certificado ainda não vigente',
+    hostname_mismatch: 'certificado não corresponde ao hostname',
+    untrusted: 'cadeia não confiável pela trust store do verificador',
+    no_https: 'HTTPS não disponível; o servidor respondeu por HTTP',
+    inconclusive: 'inconclusivo',
+    blocked_target: 'alvo bloqueado pela política de rede',
+  };
+  const tlsLine = `TLS: **${labels[result.status] || 'inconclusivo'}**${result.ssl_valid === true ? ' (validado)' : result.ssl_valid === false ? ' (falha de certificado comprovada)' : ''}`;
+  return lines(
+    tlsLine,
+    result.issuer ? `Emissor: ${result.issuer}` : null,
+    result.valid_until ? `Válido até: ${String(result.valid_until).slice(0, 10)}${result.days_until_expiry != null ? ` · ${result.days_until_expiry} dias` : ''}` : null,
+    result.tls_version ? `Protocolo: ${result.tls_version}` : null,
+    result.http_status != null ? `HTTP: ${result.http_status}` : null,
+    result.error ? `Diagnóstico: ${result.error.code} — ${result.error.message}` : null,
+    result.http_error ? `HTTP: ${result.http_error.code} — ${result.http_error.message}` : null
+  );
+}
+
+function extractSslTarget(question) {
+  const ipv6 = String(question || '').match(/(?:https?:\/\/)?\[[\da-f:.]+\](?::\d+)?(?:\/[^\s<>()]*)?/i)?.[0];
+  if (ipv6) return ipv6;
+  const explicitUrl = String(question || '').match(/https?:\/\/[^\s<>()]+/i)?.[0];
+  if (explicitUrl) return explicitUrl.replace(/[.,!?;:)\]]+$/, '');
+  return String(question || '').match(/(?:www\.)?(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[\p{L}\p{N}-]{2,}/iu)?.[0] || '';
 }
 
 function summarizeJson(json, depth = 0) {
@@ -898,18 +969,20 @@ const ROUTES = [
   {
     id: 'dominio',
     catalogId: null,
-    test: (l, q) =>
+    test: (l, q) => !/\bcrt\.sh\b/.test(l) && (
       /\b(dominio|registro\.br|whois|rdap)\b/.test(l) ||
       (/\b(site|dns|ssl)\b/.test(l) && /([a-z0-9-]+\.[a-z]{2,})/i.test(q)) ||
       /\b[a-z0-9-]+\.(?:com\.br|com|net|org|io|app)\b/.test(l) &&
-        !/\b(github|wikipedia|httpbin|mercado)\b/.test(l),
+        !/\b(github|wikipedia|httpbin|mercado)\b/.test(l)),
     input: (_l, q) => {
+      const exactTarget = extractSslTarget(q);
+      if (exactTarget) return exactTarget;
       const m =
-        q.match(/([a-z0-9-]+\.(?:com\.)?br)/i) ||
-        q.match(/([a-z0-9-]+\.[a-z]{2,}(?:\.[a-z]{2,})?)/i);
+        q.match(/([\p{L}\p{N}-]+\.(?:com\.)?br)/iu) ||
+        q.match(/([\p{L}\p{N}-]+\.[a-z]{2,}(?:\.[a-z]{2,})?)/iu);
       return (m?.[1] || '').toLowerCase();
     },
-    run: async (input) => dossierDomain(input, hitCatalog),
+    run: async (input, options) => dossierDomain(input, hitCatalog, options),
     title: 'Dossiê domínio',
   },
   {
@@ -1316,17 +1389,25 @@ const ROUTES = [
     title: 'Minha Receita · CNPJ',
   },
   {
-    id: 'ssl',
+    id: 'crtsh_history',
     catalogId: 'cat_crtsh',
-    test: (l) => /\bssl\b|\bcertificado\b|\bcrt\.sh\b/.test(l),
-    input: (_l, q) => (q.match(/([a-z0-9.-]+\.[a-z]{2,})/i) || [])[1] || 'example.com',
+    test: (l) => /\bcrt\.sh\b|historico de certificados emitidos|historico certificate transparency/.test(l),
+    input: (_l, q) => extractSslTarget(q) || (q.match(/(?:www\.)?[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/iu) || [])[0] || '',
     format: (r) => {
       const list = Array.isArray(r.json) ? r.json.slice(0, 8) : [];
       return list.length
-        ? list.map((c) => `· ${c.common_name || c.name_value} — ${String(c.not_before || '').slice(0, 10)}`).join('\n')
-        : summarizeJson(r.json);
+        ? `Histórico de emissão (não valida o TLS atual):\n${list.map((cert) => `· ${cert.common_name || cert.name_value} — ${String(cert.not_before || '').slice(0, 10)}`).join('\n')}`
+        : `Histórico crt.sh indisponível ou vazio. Isso não indica falha TLS.\n${r.error || ''}`;
     },
-    title: 'Certificados SSL',
+    title: 'Histórico de certificados emitidos',
+  },
+  {
+    id: 'ssl',
+    catalogId: 'cat_ssl_check',
+    test: (l) => /\bssl\b|\bcertificado\b/.test(l),
+    input: (_l, q) => extractSslTarget(q),
+    format: (r) => formatSslResult(r.json),
+    title: 'Validação SSL/TLS',
   },
   {
     id: 'libras',
@@ -1540,10 +1621,11 @@ function detectRoute(raw) {
 
 async function executeRoute(match) {
   const { route, q, lower, digits } = match;
-  if (route.run) return route.run(route.input(lower, q, digits));
+  const forceSsl = /\b(revalidar|atualizar|verificar agora)\b/.test(lower);
+  if (route.run) return route.run(route.input(lower, q, digits), { forceSsl });
 
   let input = route.input(lower, q, digits);
-  let r = await hitCatalog(route.catalogId, input);
+  let r = await hitCatalog(route.catalogId, input, { force: route.catalogId === 'cat_ssl_check' && forceSsl });
   if (!r.ok && route.fallbackIds) {
     for (const fid of route.fallbackIds) {
       const alt = await hitCatalog(fid, input);

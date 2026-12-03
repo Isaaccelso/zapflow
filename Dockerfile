@@ -19,12 +19,14 @@ RUN npm ci --omit=dev && npm cache clean --force
 FROM node:24-bookworm-slim AS runtime
 # python3: motor de propostas e contratos (só biblioteca padrão)
 # poppler-utils: pdftotext, para importar relatórios de anúncios em PDF
+# ca-certificates: trust store do sistema para conexões TLS verificadas no runtime
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 poppler-utils \
+    && apt-get install -y --no-install-recommends ca-certificates python3 poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 ARG COMMIT_SHA
 ENV COMMIT_SHA=${COMMIT_SHA} \
     NODE_ENV=production \
+    NODE_USE_SYSTEM_CA=1 \
     HOST=0.0.0.0 \
     PORT=4180
 WORKDIR /app

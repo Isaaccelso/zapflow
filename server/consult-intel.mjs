@@ -450,14 +450,17 @@ export async function dossierCnpj(cnpj, hitCatalog) {
   };
 }
 
-export async function dossierDomain(domain, hitCatalog) {
-  const host = String(domain || '')
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '')
-    .replace(/^www\./, '');
-  if (!host || !host.includes('.')) {
+export async function dossierDomain(domain, hitCatalog, { forceSsl = false } = {}) {
+  const raw = String(domain || '').trim();
+  let parsed;
+  try {
+    parsed = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    parsed = null;
+  }
+  const host = parsed?.hostname.replace(/^\[|\]$/g, '').toLowerCase() || '';
+  const registryHost = host.replace(/^www\./, '');
+  if (!host || !host.includes('.') || parsed.username || parsed.password || !['http:', 'https:'].includes(parsed.protocol)) {
     return {
       ok: false,
       title: 'Domínio',
@@ -467,11 +470,11 @@ export async function dossierDomain(domain, hitCatalog) {
   }
 
   const jobs = [
-    hitCatalog('cat_registrobr', host),
-    hitCatalog('cat_registrobr_brasilapi', host),
-    hitCatalog('cat_rdap_com', host),
-    hitCatalog('cat_dns_google', host),
-    hitCatalog('cat_crtsh', host),
+    hitCatalog('cat_registrobr', registryHost),
+    hitCatalog('cat_registrobr_brasilapi', registryHost),
+    hitCatalog('cat_rdap_com', registryHost),
+    hitCatalog('cat_dns_google', registryHost),
+    hitCatalog('cat_ssl_check', raw, { force: forceSsl }),
   ];
   const settled = await Promise.all(jobs);
   const rdap = settled.find((r) => r.toolId === 'cat_registrobr' && r.ok)?.json
@@ -479,7 +482,7 @@ export async function dossierDomain(domain, hitCatalog) {
     || null;
   const brApi = settled.find((r) => r.toolId === 'cat_registrobr_brasilapi')?.json;
   const dns = settled.find((r) => r.toolId === 'cat_dns_google' && r.ok)?.json;
-  const ssl = settled.find((r) => r.toolId === 'cat_crtsh' && r.ok)?.json;
+  const ssl = settled.find((r) => r.toolId === 'cat_ssl_check' && r.ok)?.json;
 
   const status = pick(
     Array.isArray(rdap?.status) ? rdap.status.join(', ') : '',
@@ -490,9 +493,28 @@ export async function dossierDomain(domain, hitCatalog) {
     .map((e) => `${e.eventAction}: ${String(e.eventDate || '').slice(0, 10)}`)
     .filter(Boolean);
   const dnsLines = (dns?.Answer || []).map((a) => `· ${a.name} → ${a.data}`);
-  const sslLines = (Array.isArray(ssl) ? ssl : [])
-    .slice(0, 6)
-    .map((c) => `· ${c.common_name || c.name_value} — ${String(c.not_before || '').slice(0, 10)}`);
+  const sslLabel = {
+    valid: 'válido',
+    expiring_soon: 'válido, vence em até 30 dias',
+    expired: 'expirado',
+    not_yet_valid: 'ainda não vigente',
+    hostname_mismatch: 'não corresponde ao hostname',
+    untrusted: 'cadeia não confiável pela trust store do verificador',
+    no_https: 'HTTPS indisponível; o servidor respondeu por HTTP',
+    inconclusive: 'inconclusivo',
+    blocked_target: 'bloqueado pela política de rede',
+  }[ssl?.status] || null;
+  const sslSummary = ssl
+    ? [
+        `Validação TLS: ${sslLabel || 'inconclusiva'}${ssl.ssl_valid === true ? ' (validada)' : ssl.ssl_valid === false ? ' (falha comprovada)' : ''}`,
+        ssl.issuer ? `Emissor: ${ssl.issuer}` : null,
+        ssl.valid_until ? `Válido até: ${String(ssl.valid_until).slice(0, 10)}${ssl.days_until_expiry != null ? ` · ${ssl.days_until_expiry} dias` : ''}` : null,
+        ssl.tls_version ? `Protocolo: ${ssl.tls_version}` : null,
+        ssl.http_status != null ? `HTTP: ${ssl.http_status}` : null,
+        ssl.error ? `Diagnóstico: ${ssl.error.code} — ${ssl.error.message}` : null,
+        ssl.http_error ? `HTTP: ${ssl.http_error.code} — ${ssl.http_error.message}` : null,
+      ].filter(Boolean)
+    : [];
 
   const answer = lines(
     host,
@@ -502,7 +524,7 @@ export async function dossierDomain(domain, hitCatalog) {
     '',
     dnsLines.length ? `DNS\n${dnsLines.join('\n')}` : 'DNS — sem resposta A/AAAA agora',
     '',
-    sslLines.length ? `Certificados (crt.sh)\n${sslLines.join('\n')}` : null,
+    sslSummary.length ? sslSummary.join('\n') : 'TLS: não foi possível concluir a validação.',
     '',
     `Logo: https://logo.clearbit.com/${host}`,
     '',
