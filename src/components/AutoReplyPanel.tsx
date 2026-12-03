@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bot, Clock, MessageSquareText, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Bot, Clock, MessageSquareText, Plus, Send, Sparkles, Trash2, X } from 'lucide-react';
 
 interface Keyword {
   id: string;
@@ -12,8 +12,11 @@ interface AutoReplyConfig {
   enabled: boolean;
   aiFallback: boolean;
   cooldownMin: number;
+  humanPauseHours: number;
+  aiDebounceSec: number;
   welcome: { enabled: boolean; text: string };
   away: { enabled: boolean; start: string; end: string; days: number[]; text: string };
+  followup?: { text: string };
   keywords: Keyword[];
 }
 
@@ -161,6 +164,22 @@ export const AutoReplyPanel: React.FC<{ onClose: () => void; onToast?: (msg: str
           </section>
 
           <section className="ar-card">
+            <label className="ar-inline">
+              Quando um atendente responde, pausar a IA e as respostas automáticas daquele contato por
+              <input className="input mono" type="number" min={0} max={720} value={cfg.humanPauseHours ?? 12} onChange={(e) => set({ humanPauseHours: Number(e.target.value) })} />
+              horas (0 = não pausar)
+            </label>
+          </section>
+
+          <section className="ar-card">
+            <label className="ar-inline">
+              A IA espera o cliente ficar
+              <input className="input mono" type="number" min={0} max={60} value={cfg.aiDebounceSec ?? 8} onChange={(e) => set({ aiDebounceSec: Number(e.target.value) })} />
+              segundos sem mandar nada e responde tudo de uma vez (0 = responde cada mensagem)
+            </label>
+          </section>
+
+          <section className="ar-card">
             <div className="ar-switch-row">
               <span>
                 <strong>Palavras-chave</strong>
@@ -187,6 +206,20 @@ export const AutoReplyPanel: React.FC<{ onClose: () => void; onToast?: (msg: str
                 <textarea className="input" rows={2} placeholder="Resposta" value={k.reply} onChange={(e) => setKw(k.id, { reply: e.target.value })} />
               </div>
             ))}
+          </section>
+
+          <section className="ar-card">
+            <span className="ar-switch-row" style={{ padding: 0 }}>
+              <span>
+                <strong>
+                  <Send size={14} /> Follow-up
+                </strong>
+                <small>
+                  Texto do botão Follow-up da conversa. Ele vai para o campo de mensagem, você ajusta e envia. Com a chave de IA em Conexões, a IA reescreve a partir deste modelo e do histórico do cliente. Use {'{nome}'} e {'{assunto}'} (o assunto que o cliente trouxe).
+                </small>
+              </span>
+            </span>
+            <textarea className="input" rows={3} value={cfg.followup?.text ?? ''} onChange={(e) => set({ followup: { text: e.target.value } })} />
           </section>
 
           <label className="ar-switch-row ar-card">

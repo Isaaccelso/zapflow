@@ -49,8 +49,16 @@ export function upgradeModel(provider, model) {
   return m;
 }
 
-// Família GPT-5 e o-series (raciocínio) só aceitam max_completion_tokens e temperatura padrão.
-const isOpenAiReasoning = (model) => /^(gpt-5|o\d)/i.test(String(model || '').replace(/^openai\//, ''));
+// Da GPT-5 em diante (GPT-6, GPT-7…) e na série o (o1, o3, o4…) a OpenAI só aceita
+// max_completion_tokens e a temperatura padrão. GPT-3.5 e GPT-4 (4o, 4.1…) seguem com
+// max_tokens. Modelos sem número de versão logo após "gpt-" (ex.: gpt-oss no Ollama)
+// também seguem com max_tokens, que é o que os outros provedores aceitam.
+const isOpenAiReasoning = (model) => {
+  const m = String(model || '').trim().toLowerCase().replace(/^openai\//, '');
+  if (/^o\d/.test(m)) return true;
+  const gpt = m.match(/^gpt-(\d+)/);
+  return Boolean(gpt && Number(gpt[1]) >= 5);
+};
 
 export function formatFriendlyAiError(rawErr, provider = '', model = '') {
   const msg = String(rawErr || '').trim();
@@ -605,7 +613,11 @@ async function callBYOKInternal({
   }
 }
 
-export async function processIncomingMessage(contactId, text, sourceMessageId = null) {
+// live = mensagem real de um cliente no WhatsApp. Os lembretes de configuração ("conecte sua chave")
+// só aparecem no simulador: no WhatsApp eles chegariam ao cliente final.
+export async function processIncomingMessage(contactId, text, options = {}) {
+  const live = typeof options === 'object' && Boolean(options?.live);
+  const sourceMessageId = typeof options === 'string' ? options : options?.sourceMessageId ?? null;
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return null;
   try { attributeFromText(contactId, text); } catch (error) { recordFailure('tracking.attribute_inbound', error); }
@@ -737,11 +749,11 @@ ${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
   if (!replyText) {
     recordOperation({ operation: 'ai.reply_fallback', outcome: 'success', contact_id: internalId(contactId), provider: providerName(getSetting('ai_config', {})?.provider), reason: res.ok ? 'EMPTY_REPLY' : 'PROVIDER_FAILED' });
     const activeProvider = getSetting('ai_config', {})?.provider;
-    // Clean deterministic fallback when the configured provider cannot answer
+    // Preserve a clear Agentes Chat transport failure and the simulator-only setup hint.
     if (activeProvider === 'agentes_chat' && !res.ok) {
       replyText = 'Não consegui obter uma resposta do agente agora. Pode tentar novamente em instantes?';
     } else if (packInsight) {
-      replyText = `${packInsight}\n\n(Dica: conecte um provedor de IA na aba Conexões para respostas 100% personalizadas pelo agente ${chosenAgent?.name || 'IA'}.)`;
+      replyText = packInsight + (live ? '' : `\n\n(Dica: conecte sua chave de IA na aba Conexões para respostas 100% personalizadas pelo agente ${chosenAgent?.name || 'IA'}.)`);
     } else if (/pre[çc]o|valor|proposta|quanto/i.test(text)) {
       // Mesma regra do resumo do catálogo: não oferecer insumo, item pausado ou sem estoque.
       const canOffer = (p) =>
@@ -755,7 +767,7 @@ ${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
         ? `Perfeito, ${contact.name.split(' ')[0]}! Pelo que você me contou, o que melhor encaixa é "${rec.name}" (R$ ${rec.price}). Quer que eu já te envie a proposta detalhada ou prefere alinhar numa call rápida no Meet?`
         : 'Perfeito! Me conta rapidinho qual seu objetivo principal para eu te passar a melhor opção.';
     } else {
-      replyText = `Recebido, ${contact.name.split(' ')[0]}! Anotei tudo aqui no seu histórico. Me diz qual é a sua maior prioridade hoje para eu te indicar o melhor caminho? (Configure sua chave BYOK em Conexões para ativar o LLM ao vivo.)`;
+      replyText = `Recebido, ${contact.name.split(' ')[0]}! Anotei tudo aqui no seu histórico. Me diz qual é a sua maior prioridade hoje para eu te indicar o melhor caminho?${live ? '' : ' (Configure sua chave BYOK em Conexões para ativar o LLM ao vivo.)'}`;
     }
   }
 

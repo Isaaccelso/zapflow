@@ -13,9 +13,12 @@
     "typecheck": "tsc --noEmit",
     "start": "node --import ./server/instrument.mjs server/index.mjs",
     "test": "node scripts/run-tests.mjs",
-    "test:logging": "node --test scripts/observability.test.mjs"
+    "test:logging": "node --test scripts/observability.test.mjs",
+    "redefinir-senha": "node scripts/redefinir-senha.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
     "@whiskeysockets/baileys": "^6.7.16",
     "@xyflow/react": "^12.6.0",
     "cors": "^2.8.5",

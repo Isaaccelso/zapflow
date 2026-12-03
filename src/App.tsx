@@ -63,25 +63,13 @@ import {
   X,
 } from 'lucide-react';
 import type { AgentSkillItem, BootstrapData, ChatMessage, Contact, OrderItem } from './types';
-import { WorkflowCanvas } from './components/WorkflowCanvas';
 import { VoiceMessagePlayer } from './components/VoiceMessagePlayer';
 import { ZapFlowLogo } from './components/ZapFlowLogo';
-import { CustomersModule } from './components/CustomersModule';
-import { TrackingModule } from './components/TrackingModule';
-import { FinanceModule } from './components/FinanceModule';
-import { KanbanModule } from './components/KanbanModule';
-import { AgendaModule } from './components/AgendaModule';
-import { CatalogModule } from './components/CatalogModule';
-import { NicheCrmHub } from './components/NicheCrmHub';
 import { emitZapFlowSync, subscribeZapFlowSync } from './lib/liveSync';
-import { ConsultChat } from './components/ConsultChat';
 import { AGENT_SKILLS } from './agent-skills';
-import { ProposalsModule } from './components/ProposalsModule';
-import { ConnectionsHub, type SystemSubTab } from './components/ConnectionsHub';
+import type { SystemSubTab } from './components/ConnectionsHub';
 import { copyToClipboard } from './lib/clipboard';
 import { OnboardingWizard } from './components/OnboardingWizard';
-import { OperationsRoom } from './components/OperationsRoom';
-import { PedagioModule } from './components/PedagioModule';
 import { AutoReplyPanel } from './components/AutoReplyPanel';
 import { TextoWhatsapp, Selo, EtiquetaAutomatica, EtiquetaIa, rotuloDia, mesmoDia, hora as horaWa } from './components/WhatsAppChat';
 import { AuthGate, type AuthUser } from './components/AuthGate';
@@ -91,6 +79,40 @@ import {
   openProposalsExecutiveReport,
 } from './lib/executive-report-pdf';
 import { restoreSavedThemeOnBoot } from './lib/pagecraft-themes';
+
+// Cada tela pesada vira um arquivo JS separado, baixado só quando a tela é aberta.
+// Antes tudo ia num JS único de ~1,25 MB no primeiro acesso.
+// Depois de uma atualização os arquivos antigos somem: quem estava com o app aberto recarrega a
+// página uma vez (em vez de ficar com a tela branca). Se mesmo assim falhar, o erro aparece.
+function lazyNamed<M, K extends keyof M>(load: () => Promise<M>, key: K): M[K] {
+  return React.lazy(async () => {
+    try {
+      const mod = await load();
+      sessionStorage.removeItem('zf-chunk-reload');
+      return { default: mod[key] as React.ComponentType<any> };
+    } catch (err) {
+      if (!sessionStorage.getItem('zf-chunk-reload')) {
+        sessionStorage.setItem('zf-chunk-reload', '1');
+        window.location.reload();
+        return new Promise<never>(() => {});
+      }
+      throw err;
+    }
+  }) as unknown as M[K];
+}
+const WorkflowCanvas = lazyNamed(() => import('./components/WorkflowCanvas'), 'WorkflowCanvas');
+const CustomersModule = lazyNamed(() => import('./components/CustomersModule'), 'CustomersModule');
+const TrackingModule = lazyNamed(() => import('./components/TrackingModule'), 'TrackingModule');
+const FinanceModule = lazyNamed(() => import('./components/FinanceModule'), 'FinanceModule');
+const KanbanModule = lazyNamed(() => import('./components/KanbanModule'), 'KanbanModule');
+const AgendaModule = lazyNamed(() => import('./components/AgendaModule'), 'AgendaModule');
+const CatalogModule = lazyNamed(() => import('./components/CatalogModule'), 'CatalogModule');
+const NicheCrmHub = lazyNamed(() => import('./components/NicheCrmHub'), 'NicheCrmHub');
+const ConsultChat = lazyNamed(() => import('./components/ConsultChat'), 'ConsultChat');
+const ProposalsModule = lazyNamed(() => import('./components/ProposalsModule'), 'ProposalsModule');
+const OperationsRoom = lazyNamed(() => import('./components/OperationsRoom'), 'OperationsRoom');
+const PedagioModule = lazyNamed(() => import('./components/PedagioModule'), 'PedagioModule');
+const ConnectionsHub = lazyNamed(() => import('./components/ConnectionsHub'), 'ConnectionsHub');
 import {
   AudioWave,
   EnergyBar,
@@ -208,6 +230,7 @@ export default function App() {
   const [selectedContactId, setSelectedContactId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
+  const composerRef = useRef<HTMLInputElement>(null);
   const [sendMode, setSendMode] = useState<'human' | 'simulate_client'>('simulate_client');
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -321,6 +344,8 @@ export default function App() {
   const [showNewMeetForm, setShowNewMeetForm] = useState(false);
   const [sidebarMini, setSidebarMini] = useState(false);
   const [showContactPanel, setShowContactPanel] = useState(true);
+  // No celular a lista e a conversa ocupam a tela inteira, uma de cada vez.
+  const [mobileConversationOpen, setMobileConversationOpen] = useState(false);
   const [recordingMic, setRecordingMic] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -718,6 +743,46 @@ export default function App() {
     if (selectedContactId) loadMessages(selectedContactId);
   }, [selectedContactId]);
 
+  // Conversas ao vivo: com a aba Conversas aberta, busca mensagens e lista de contatos a cada 4 s
+  // (e na hora em que a janela volta ao foco). Antes só atualizava com F5.
+  useEffect(() => {
+    if (tab !== 'inbox' || !authUser) return;
+    let busy = false;
+    const tick = async () => {
+      if (busy || document.visibilityState !== 'visible') return;
+      busy = true;
+      try {
+        const cid = openContactRef.current;
+        const [contactsRes, msgsRes] = await Promise.all([
+          fetch('/api/contacts'),
+          cid ? fetch(`/api/contacts/${cid}/messages`) : Promise.resolve(null),
+        ]);
+        if (contactsRes.ok) {
+          const contacts = await contactsRes.json();
+          if (Array.isArray(contacts))
+            setData((prev) => (prev && JSON.stringify(prev.contacts) !== JSON.stringify(contacts) ? { ...prev, contacts } : prev));
+        }
+        if (msgsRes?.ok && cid === openContactRef.current) {
+          const list = await msgsRes.json();
+          if (Array.isArray(list)) setMessages((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
+        }
+      } catch {
+        // rede caiu: tenta de novo no próximo ciclo
+      } finally {
+        busy = false;
+      }
+    };
+    const iv = setInterval(tick, 4000);
+    const onVisible = () => document.visibilityState === 'visible' && tick();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [tab, authUser]);
+
   useEffect(() => {
     if (tab !== 'connections') return;
     const iv = setInterval(async () => {
@@ -837,12 +902,23 @@ export default function App() {
     }
   };
 
+  // Follow-up não sai direto: vira rascunho no campo de mensagem para o atendente ajustar e enviar.
+  const [draftingFollowup, setDraftingFollowup] = useState(false);
   const handleFollowup = async (contactId: string) => {
-    const res = await fetch(`/api/contacts/${contactId}/followup`, { method: 'POST' });
-    const out = await res.json();
-    if (out.ok) {
-      await Promise.all([loadMessages(contactId), loadBootstrap()]);
-      showToast('Follow-up registrado na conversa');
+    setDraftingFollowup(true);
+    try {
+      const res = await fetch(`/api/contacts/${contactId}/followup/draft`, { method: 'POST' });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.text) throw new Error(out.error || `o servidor respondeu ${res.status}`);
+      if (contactId !== openContactRef.current) return;
+      setSendMode('human');
+      setComposerText(String(out.text).replace(/\s*\n+\s*/g, ' '));
+      requestAnimationFrame(() => composerRef.current?.focus());
+      showToast(out.source === 'ia' ? 'A IA escreveu o follow-up. Ajuste e envie.' : 'Follow-up do modelo no campo. Ajuste e envie.');
+    } catch (err) {
+      showToast(`Não deu para montar o follow-up: ${err instanceof Error ? err.message : 'erro'}`);
+    } finally {
+      setDraftingFollowup(false);
     }
   };
 
@@ -1433,6 +1509,7 @@ export default function App() {
           </div>
         </header>
 
+        <React.Suspense fallback={<div className="tela-carregando" role="status">Carregando…</div>}>
         {/* TELA 0: DASHBOARD — Fonte única unificada com o Financeiro 3.0 */}
         {tab === 'dashboard' && (() => {
           const um = data.unifiedMetrics;
@@ -1680,7 +1757,7 @@ export default function App() {
         {/* TELA 1: CONVERSAS — Inbox Pro em 3 colunas (com painel direito recolhível + foto + gravar voz) */}
         {tab === 'inbox' && (
           <div className="miolo-flush">
-            <div className={`prontuario-grid ${showContactPanel ? '' : 'sem-ficha'}`}>
+            <div className={`prontuario-grid ${showContactPanel ? '' : 'sem-ficha'} ${mobileConversationOpen ? 'mostra-conversa' : ''}`}>
               {/* COLUNA 1: Lista de conversas */}
               <section className="prontuario-lista" aria-label="Lista de conversas">
                 <div className="inbox-list-head">
@@ -1753,7 +1830,14 @@ export default function App() {
                       key={c.id}
                       type="button"
                       className={`fio-item ${selectedContactId === c.id ? 'active' : ''}`}
-                      onClick={() => setSelectedContactId(c.id)}
+                      onClick={() => {
+                        setSelectedContactId(c.id);
+                        setMobileConversationOpen(true);
+                        // No celular, a conversa aberta ocupa a tela: rola até ela para o campo de digitar ficar visível.
+                        if (window.matchMedia('(max-width: 768px)').matches) {
+                          requestAnimationFrame(() => document.querySelector('.prontuario-grid')?.scrollIntoView({ block: 'start' }));
+                        }
+                      }}
                     >
                       {renderAgentAvatar(c.name, idx)}
                       <div className="fio-body">
@@ -1778,6 +1862,9 @@ export default function App() {
                   <>
                     <div className="conversa-cabecalho">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button className="btn btn-quieto so-celular" type="button" onClick={() => setMobileConversationOpen(false)}>
+                          ← Conversas
+                        </button>
                         <button
                           className="btn btn-quieto"
                           type="button"
@@ -1789,13 +1876,40 @@ export default function App() {
                         <span className="selo selo-ok" style={{ fontSize: 11.5 }}>
                           {commercialStages.find((s) => s.id === selectedContact.stage)?.label || selectedContact.stage}
                         </span>
+                        {(() => {
+                          const until = selectedContact.ai_paused_until;
+                          const paused = Boolean(until && Date.parse(until) > Date.now());
+                          const toggle = async () => {
+                            const r = await fetch(`/api/contacts/${selectedContact.id}/automation`, {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ paused: !paused }),
+                            });
+                            if (!r.ok) return showToast('Não foi possível mudar a automação desta conversa.');
+                            await loadBootstrap();
+                            showToast(paused ? 'Conversa devolvida para a IA.' : 'IA e respostas automáticas pausadas nesta conversa.');
+                          };
+                          return (
+                            <button
+                              className={`btn ${paused ? 'btn-quieto selo-alerta' : 'btn-quieto'}`}
+                              type="button"
+                              style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }}
+                              onClick={toggle}
+                              title={paused ? 'Atendente na conversa: a IA não responde até esse horário.' : 'Parar a IA e as respostas automáticas nesta conversa.'}
+                            >
+                              {paused
+                                ? `IA pausada até ${new Date(until!).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · Devolver para IA`
+                                : 'Pausar IA'}
+                            </button>
+                          );
+                        })()}
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                         <button className="btn" type="button" style={{ minHeight: 34, padding: '4px 11px', fontSize: 12.5 }} onClick={() => setShowPixBar((v) => !v)}>
                           <CreditCard size={14} /> Pix
                         </button>
-                        <button className="btn" type="button" style={{ minHeight: 34, padding: '4px 11px', fontSize: 12.5 }} onClick={() => handleFollowup(selectedContact.id)}>
-                          <Sparkles size={14} /> Follow-up
+                        <button className="btn" type="button" style={{ minHeight: 34, padding: '4px 11px', fontSize: 12.5 }} onClick={() => handleFollowup(selectedContact.id)} disabled={draftingFollowup} title="Monta uma mensagem de follow-up no campo abaixo para você revisar antes de enviar">
+                          <Sparkles size={14} /> {draftingFollowup ? 'Escrevendo…' : 'Follow-up'}
                         </button>
                         <button className="btn btn-acao" type="button" style={{ minHeight: 34, padding: '4px 13px', fontSize: 12.5 }} onClick={() => handleGenerateProposal(selectedContact.id, selectedContact.recommended_product_id)}>
                           <FileText size={14} /> Proposta
@@ -1872,6 +1986,10 @@ export default function App() {
                                       <img className="chat-img" src={m.meta.imageUrl} alt={m.meta.caption || 'Foto enviada'} />
                                     </a>
                                   </div>
+                                ) : (m.meta as any)?.fileUrl ? (
+                                  <a href={(m.meta as any).fileUrl} target="_blank" rel="noreferrer">
+                                    {m.body}
+                                  </a>
                                 ) : m.meta?.audioUrl ? (
                                   <VoiceMessagePlayer
                                     src={m.meta.audioUrl}
@@ -1959,6 +2077,7 @@ export default function App() {
                             <ImagePlus size={18} />
                           </button>
                           <input
+                            ref={composerRef}
                             placeholder={
                               uploadingMedia
                                 ? 'Processando mídia...'
@@ -1997,7 +2116,7 @@ export default function App() {
                             onClick={handleSendAudio}
                             title="Gerar nota de voz com a voz IA selecionada"
                           >
-                            <Sparkles size={13} /> {sendingAudio ? 'Gerando...' : 'Áudio IA'}
+                            <Sparkles size={13} /> <span className="composer-ai-audio-label">{sendingAudio ? 'Gerando...' : 'Áudio IA'}</span>
                           </button>
                           <button
                             className="composer-send-btn"
@@ -3132,6 +3251,7 @@ export default function App() {
             }}
           />
         )}
+        </React.Suspense>
       </main>
 
       {showOnboarding && (

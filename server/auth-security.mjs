@@ -268,8 +268,30 @@ function isAllowedOrigin(origin, req) {
   }
 }
 
+// Origem cadastrada em algum site ativo do Rastreamento (campo "origens permitidas").
+function isTrackingSiteOrigin(origin) {
+  try {
+    const rows = db.prepare('SELECT allowed_origins FROM tracking_sites WHERE active = 1').all();
+    return rows.some((r) => String(r.allowed_origins || '').split(/[,\s]+/).includes(origin));
+  } catch {
+    return false;
+  }
+}
+
 export function strictCorsMiddleware(req, res, next) {
   const origin = req.headers.origin;
+  // /t/collect recebe eventos do SDK instalado nos sites dos clientes (outra origem). Sem estes
+  // cabeçalhos o navegador barra o envio. Só para origens cadastradas, e sem cookie (sem credenciais):
+  // a rota é pública e não dá acesso ao painel.
+  if (req.path === '/t/collect' && origin && isTrackingSiteOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-ZapFlow-Signature, X-ZapFlow-Timestamp');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Max-Age', '600');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    return next();
+  }
   if (origin && isAllowedOrigin(origin, req)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
@@ -325,14 +347,17 @@ const PUBLIC_API_PATHS = new Set([
 ]);
 
 export function requireAuthMiddleware(req, res, next) {
-  if (!req.path.startsWith('/api/')) return next();
-  if (PUBLIC_API_PATHS.has(req.path)) return next();
+  // As rotas do Express não diferenciam maiúsculas: /API/bootstrap cai em /api/bootstrap.
+  // O filtro precisa enxergar o caminho do mesmo jeito, senão /API/... passa sem login.
+  const path = req.path.toLowerCase();
+  if (!path.startsWith('/api/')) return next();
+  if (PUBLIC_API_PATHS.has(path)) return next();
 
   // Check API rate limit on all API requests
   return apiRateLimiter(req, res, () => {
     // 1) Bearer API Key / MCP token (stateless, no CSRF needed) — só na API pública /api/v1.
     // Antes valia em toda a /api: um token de integração vazado virava acesso de admin.
-    if (req.path.startsWith('/api/v1/') && verifyBearerToken(req)) {
+    if (path.startsWith('/api/v1/') && verifyBearerToken(req)) {
       req.authType = 'bearer';
       return next();
     }

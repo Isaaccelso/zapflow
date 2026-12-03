@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid } from './db.mjs';
-import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply } from './inbound.mjs';
+import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -232,6 +232,16 @@ function computeDailyClose() {
 }
 
 // --- Bootstrap (single initial fetch for fast UI) ---
+// Lista leve de contatos: a tela de conversas consulta a cada poucos segundos para mostrar mensagens novas.
+app.get('/api/contacts', (_req, res) => {
+  res.json(
+    db.prepare('SELECT * FROM contacts ORDER BY sort_order ASC, COALESCE(last_message_at, created_at) DESC').all().map((c) => ({
+      ...c,
+      dossier: JSON.parse(c.dossier_json || '{}'),
+    }))
+  );
+});
+
 app.get('/api/bootstrap', async (req, res) => {
   const days = Math.max(1, Math.min(365, Number(req.query?.days) || 30));
   const origin = `${req.protocol}://${req.get('host')}`;
@@ -1026,7 +1036,9 @@ app.post('/api/contacts/:id/pix', async (req, res) => {
     'INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(mid, contact.id, 'human', 'Cobrança Pix', msgBody, JSON.stringify({ pix, ...wa }), now);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-  res.json({ ok: true, messageId: mid, pix, ...wa });
+  // Cobrança mandada pelo atendente: ele está na conversa, a IA não responde por cima.
+  const aiPausedUntil = pauseAutomation(contact.id);
+  res.json({ ok: true, messageId: mid, pix, aiPausedUntil, ...wa });
 });
 
 app.post('/api/contacts/:id/send', async (req, res) => {
@@ -1048,14 +1060,28 @@ app.post('/api/contacts/:id/send', async (req, res) => {
     return res.json({ ok: true, simulated: true, aiReply });
   }
 
-  const wa = await sendWhatsAppText(contact.phone, text);
+  const wa = await sendWhatsAppText(contact.phone, text, { typing: false }); // escrita pelo atendente: sai na hora
   const mid = uid('msg');
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, 'human', 'Você', text, JSON.stringify(wa), now
   );
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   enrich({ message_id: internalId(mid) });
-  res.json({ ok: true, messageId: mid, ...wa });
+  // O atendente assumiu: a IA e as regras param neste contato por um tempo (configurável).
+  const aiPausedUntil = pauseAutomation(contact.id);
+  res.json({ ok: true, messageId: mid, aiPausedUntil, ...wa });
+});
+
+// Pausar ou devolver a conversa para a automação (botão na conversa).
+app.post('/api/contacts/:id/automation', (req, res) => {
+  const contact = db.prepare('SELECT id FROM contacts WHERE id = ?').get(req.params.id);
+  if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado' });
+  if (req.body?.paused) {
+    const until = pauseAutomation(contact.id, req.body?.hours ?? (getAutoReplyConfig().humanPauseHours || 12));
+    return res.json({ ok: true, aiPausedUntil: until });
+  }
+  resumeAutomation(contact.id);
+  res.json({ ok: true, aiPausedUntil: null });
 });
 
 // --- Upload de áudio gravado pelo microfone do usuário ---
@@ -1185,12 +1211,15 @@ app.post('/api/contacts/:id/image-upload', async (req, res) => {
   res.json({ ok: true, messageId: mid, imageUrl, vision });
 });
 
-app.post('/api/contacts/:id/followup', async (req, res) => {
-  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
-  if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
+// Texto do follow-up: com chave de IA, a IA escreve usando o modelo do painel como base;
+// sem chave, vai o próprio modelo com {nome} e {assunto} preenchidos.
+async function buildFollowupText(contact) {
   const dossier = JSON.parse(contact.dossier_json || '{}');
+  const primeiro = String(contact.name || '').split(' ')[0] || '';
+  const assunto = dossier.pain && dossier.pain !== 'Em levantamento' ? dossier.pain : 'seu projeto';
+  const modelo = getAutoReplyConfig().followup.text;
   const aiRes = await callBYOK({
-    system: 'Escreva um follow-up curto (2-3 linhas) e inteligente para WhatsApp baseado no dossiê do cliente. Nunca diga "oi sumiu".',
+    system: `Escreva um follow-up curto (2-3 linhas) e inteligente para WhatsApp baseado no dossiê do cliente. Nunca diga "oi sumiu". Use este modelo do usuário como base de tom e conteúdo: ${modelo}`,
     messages: [{ role: 'user', content: `Cliente: ${contact.name}\nEstágio: ${contact.stage}\nDossiê: ${JSON.stringify(dossier)}` }],
     maxTokens: 180,
     telemetry: {
@@ -1201,10 +1230,22 @@ app.post('/api/contacts/:id/followup', async (req, res) => {
       contextParts: { crm: JSON.stringify(dossier) },
     },
   });
-  const text =
-    aiRes.ok && aiRes.text
-      ? aiRes.text.trim()
-      : `Oi ${contact.name.split(' ')[0]}! Lembrei do ponto que conversamos (${dossier.pain || 'seu projeto'}) — consegui separar um horário rápido essa semana pra te mostrar como resolvemos isso sem complicação. Faz sentido pra você?`;
+  if (aiRes.ok && aiRes.text?.trim()) return { text: aiRes.text.trim(), source: 'ia' };
+  return { text: modelo.replaceAll('{nome}', primeiro).replaceAll('{assunto}', assunto).trim(), source: 'modelo' };
+}
+
+// Rascunho: não envia nada. A tela coloca o texto no campo para o atendente ajustar e enviar.
+app.post('/api/contacts/:id/followup/draft', async (req, res) => {
+  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
+  res.json({ ok: true, ...(await buildFollowupText(contact)) });
+});
+
+// Envio direto (API/integrações). Aceita um texto pronto em body.text.
+app.post('/api/contacts/:id/followup', async (req, res) => {
+  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
+  if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
+  const text = String(req.body?.text || '').trim() || (await buildFollowupText(contact)).text;
   const wa = await sendWhatsAppText(contact.phone, text);
   const now = new Date().toISOString();
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(

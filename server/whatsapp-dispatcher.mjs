@@ -38,14 +38,14 @@ export function getActiveWhatsAppProvider() {
   return 'baileys';
 }
 
-export async function sendWhatsAppTextUnified(phone, text) {
-  return observeOperation('whatsapp.send_text', { provider: providerName(getActiveWhatsAppProvider()) }, () => dispatchWhatsAppText(phone, text), result => {
+export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
+  return observeOperation('whatsapp.send_text', { provider: providerName(getActiveWhatsAppProvider()) }, () => dispatchWhatsAppText(phone, text, opts), result => {
     const sent = result?.sent ?? result?.sentViaWhatsApp ?? false;
     return { sent, outcome: sent ? 'success' : 'error', ...(!sent ? { error: describeError(result?.reason, 'WHATSAPP_SEND_FAILED') } : {}) };
   });
 }
 
-async function dispatchWhatsAppText(phone, text) {
+async function dispatchWhatsAppText(phone, text, opts = {}) {
   const digits = cleanDigits(phone);
   if (!digits || !text) return { sent: false, reason: 'Telefone ou mensagem vazios.' };
 
@@ -187,7 +187,7 @@ async function dispatchWhatsAppText(phone, text) {
   }
 
   // Fallback: Baileys local (não oficial)
-  const res = await sendBaileysText(phone, text);
+  const res = await sendBaileysText(phone, text, opts);
   return { ...res, sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false };
 }
 
@@ -329,7 +329,12 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
         body.data?.message?.extendedTextMessage?.text ||
         body.body ||
         '';
-      if (phone && text && typeof onIncomingMessage === 'function') {
+      // Grupo, status, canal e mensagem que o próprio número mandou não são atendimento:
+      // responder geraria conversa em laço ou a IA falando dentro de grupo.
+      const chat = String(body.data?.key?.remoteJid || body.message?.chatid || body.chatId || body.phone || body.from || '');
+      const fromMe = Boolean(body.fromMe || body.data?.key?.fromMe || body.message?.fromMe);
+      const notChat = Boolean(body.isGroup || body.message?.isGroup) || /@g\.us$|@broadcast$|@newsletter$|-group$/i.test(chat);
+      if (!fromMe && !notChat && phone && text && typeof onIncomingMessage === 'function') {
         await onIncomingMessage({
           phone,
           name: body.pushName || body.senderName || phone,
