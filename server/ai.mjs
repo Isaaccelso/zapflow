@@ -109,7 +109,7 @@ export function getConfiguredAiProviders() {
     if (savedModel && !suggestedModels.includes(savedModel)) suggestedModels.unshift(savedModel);
 
     const configured = p.id === 'agentes_chat'
-      ? Boolean(dec.url && apiKey && dec.canal)
+      ? Boolean(dec.url && apiKey)
       : p.id === 'ollama'
         ? Boolean(dec.modelo || dec.url || store?.providers?.ia?.ollama)
         : Boolean(apiKey);

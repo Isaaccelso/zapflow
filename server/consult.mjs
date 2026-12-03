@@ -1,3 +1,4 @@
+import { logger } from './logger.mjs';
 /**
  * Console de consulta CRM — cobre TODAS as APIs do catálogo.
  * Pergunta em português → roteia → resposta legível.
@@ -1863,7 +1864,7 @@ export async function consultQuery(question, context = null) {
           });
         }
       } catch (err) {
-        console.warn('[reasoner-early]', err.message);
+        logger.warn({ type: 'reasoner_early_failed', err }, 'Falha na análise inicial da Consulta');
       }
     }
   }
@@ -2141,7 +2142,7 @@ export async function consultQuery(question, context = null) {
         });
       }
     } catch (err) {
-      console.warn('[reasoner]', err.message);
+      logger.warn({ type: 'reasoner_failed', err }, 'Falha na análise da Consulta');
     }
   }
 

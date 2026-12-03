@@ -257,7 +257,7 @@ export const CONNECTION_GROUPS = [
         campos: [
           { id: 'url', rotulo: 'URL do Agentes Chat', tipo: 'url', exemplo: 'https://agents.isaaccelso.com.br' },
           { id: 'chave', rotulo: 'Token do app (agi_)', secreto: true, exemplo: 'agi_…' },
-          { id: 'canal', rotulo: 'ID do canal autorizado', exemplo: 'UUID do canal' },
+          { id: 'canal', rotulo: 'ID do canal autorizado', exemplo: 'UUID do canal', opcional: true, dica: 'Opcional. Se vazio, o ZapFlow seleciona o primeiro canal em que o app pode publicar.' },
           { id: 'webhookSecret', rotulo: 'Segredo do webhook (whsec_)', secreto: true, opcional: true, dica: 'Opcional. Configure o webhook do app ZapFlow no Agentes Chat para respostas mais rápidas.' },
           { id: 'agentId', rotulo: 'ID do agente permitido', opcional: true, dica: 'Opcional. Respostas de outros agentes serão ignoradas.' },
         ],
@@ -923,7 +923,10 @@ export function registerSystemRoutes(app, deps) {
         continue;
       }
       if (incoming === undefined || incoming === null || String(incoming).trim() === '') {
-        if (c.secreto && existing[c.id]) {
+        if (providerId === 'agentes_chat' && c.id === 'canal' && c.opcional) {
+          delete nextStored[c.id];
+          plainValues[c.id] = '';
+        } else if (c.secreto && existing[c.id]) {
           plainValues[c.id] = decryptSecret(existing[c.id]);
         } else if (!c.secreto && existing[c.id]) {
           plainValues[c.id] = String(existing[c.id]);

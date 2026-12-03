@@ -1,4 +1,3 @@
-import { observeOperation, internalId } from './observability.mjs';
 import crypto from 'node:crypto';
 import { db, uid } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
@@ -20,8 +19,8 @@ function readConfig() {
   const cfg = getDecryptedConnectionConfig('ia', 'agentes_chat');
   const token = String(cfg.chave || '').trim();
   const channelId = String(cfg.canal || '').trim();
-  if (!cfg.url || !token || !channelId) {
-    throw new Error('Configure URL, token do app e ID do canal em Configurações → Conexões → IA → Agentes Chat.');
+  if (!cfg.url || !token) {
+    throw new Error('Configure a URL e o token do app em Configurações → Conexões → IA → Agentes Chat.');
   }
   let url;
   try {
@@ -69,14 +68,25 @@ export async function testAgentesChatConnection({ fetchImpl = fetch } = {}) {
   try {
     const cfg = readConfig();
     const result = await requestJson(`${cfg.base}${API_VERSION_PATH}/channels`, cfg, {}, fetchImpl);
-    const channel = (result.channels || []).find((item) => item.id === cfg.channelId);
+    const channels = Array.isArray(result.channels) ? result.channels : [];
+    const channel = cfg.channelId
+      ? channels.find((item) => String(item.id || '') === cfg.channelId)
+      : channels.find((item) => item.can_post && item.id);
     if (!channel) {
-      return { ok: false, error: 'Token válido, mas o canal configurado não foi liberado para o app ZapFlow.' };
+      return {
+        ok: false,
+        error: cfg.channelId
+          ? 'Token válido, mas o canal configurado não foi liberado para o app ZapFlow.'
+          : 'Token válido, mas não há canal com permissão de publicação para o app ZapFlow.',
+      };
     }
     if (!channel.can_post) {
       return { ok: false, error: `O app lê o canal “${channel.name}”, mas não tem permissão para publicar nele.` };
     }
-    return { ok: true, message: `Token aceito e canal “${channel.name}” liberado para publicação. Confirme uma resposta do agente em uma conversa de teste.` };
+    const selection = cfg.channelId
+      ? `canal “${channel.name}”`
+      : `canal “${channel.name}” selecionado automaticamente`;
+    return { ok: true, message: `Token aceito e ${selection} liberado para publicação. Confirme uma resposta do agente em uma conversa de teste.` };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Falha ao conectar ao Agentes Chat.' };
   }
@@ -129,7 +139,7 @@ export function handleAgentesChatWebhook(req, res) {
     if (!valid) return res.status(401).json({ ok: false, error: 'Assinatura de webhook inválida.' });
 
     const event = req.body;
-    if (event?.type === 'message.created' && event.app_id && event.message?.channel_id === cfg.channelId) {
+    if (event?.type === 'message.created' && event.app_id && (!cfg.channelId || event.message?.channel_id === cfg.channelId)) {
       acceptWebhookReply(event.message);
     }
     return res.status(202).json({ ok: true });
@@ -155,17 +165,20 @@ function responseFor(message, cfg, expectedTriggerId) {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function sendAgentesChatMessage(options = {}) {
-  return observeOperation('agentes_chat.send', { provider: 'agentes-chat', contact_id: internalId(options.contactId), execution_id: internalId(options.executionId) }, () => dispatchAgentesChatMessage(options));
-}
-
-async function dispatchAgentesChatMessage({ system, messages, contactId = null, sourceMessageId = null, module = 'general', feature = 'completion', executionId = '', fetchImpl = fetch, signal } = {}) {
+export async function sendAgentesChatMessage({ system, messages, contactId = null, sourceMessageId = null, module = 'general', feature = 'completion', executionId = '', fetchImpl = fetch, signal } = {}) {
   const cfg = readConfig();
+  let channelId = cfg.channelId;
+  if (!channelId) {
+    const result = await requestJson(`${cfg.base}${API_VERSION_PATH}/channels`, cfg, {}, fetchImpl);
+    const channel = (Array.isArray(result.channels) ? result.channels : []).find((item) => item.can_post && item.id);
+    if (!channel) throw new Error('Agentes Chat: não há canal com permissão de publicação para o app ZapFlow.');
+    channelId = String(channel.id);
+  }
   const contactKey = contactId ? String(contactId) : null;
   let thread = contactKey
     ? db.prepare('SELECT channel_id, thread_id FROM agentes_chat_threads WHERE contact_id = ?').get(contactKey)
     : null;
-  if (thread && thread.channel_id !== cfg.channelId) thread = null;
+  if (thread && thread.channel_id !== channelId) thread = null;
 
   const lastInbound = contactKey
     ? db.prepare("SELECT id FROM messages WHERE contact_id = ? AND sender = 'client' ORDER BY created_at DESC LIMIT 1").get(contactKey)
@@ -180,7 +193,7 @@ async function dispatchAgentesChatMessage({ system, messages, contactId = null, 
     method: 'POST',
     signal: signal || AbortSignal.timeout(15_000),
     body: JSON.stringify({
-      channel_id: cfg.channelId,
+      channel_id: channelId,
       ...(thread ? { thread_id: thread.thread_id } : {}),
       text: messageForAgent(system, messages, module, feature),
       sender: sender || 'CRMZap',
@@ -195,7 +208,7 @@ async function dispatchAgentesChatMessage({ system, messages, contactId = null, 
     db.prepare(`INSERT INTO agentes_chat_threads (contact_id, channel_id, thread_id, updated_at)
       VALUES (?, ?, ?, ?) ON CONFLICT(contact_id) DO UPDATE SET
       channel_id=excluded.channel_id, thread_id=excluded.thread_id, updated_at=excluded.updated_at`)
-      .run(contactKey, cfg.channelId, threadId, new Date().toISOString());
+      .run(contactKey, channelId, threadId, new Date().toISOString());
   }
 
   const deadline = Date.now() + REPLY_TIMEOUT_MS;
@@ -209,7 +222,7 @@ async function dispatchAgentesChatMessage({ system, messages, contactId = null, 
       if (answer) return answer;
     }
 
-    const query = new URLSearchParams({ channel_id: cfg.channelId, after: cursor, limit: '100' });
+    const query = new URLSearchParams({ channel_id: channelId, after: cursor, limit: '100' });
     const result = await requestJson(`${cfg.base}${API_VERSION_PATH}/messages?${query}`, cfg, {
       signal: AbortSignal.timeout(Math.min(10_000, Math.max(1000, deadline - Date.now()))),
     }, fetchImpl);

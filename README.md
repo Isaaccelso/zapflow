@@ -103,11 +103,9 @@ As principais opções de conexão em **Configurações → Conexões**:
 
 > ⚠️ **Baileys não é oficial.** Ele imita o WhatsApp Web e não tem aval da Meta: disparo em massa ou automação agressiva pode bloquear o número. Para CRM em produção use a API oficial; o QR serve para testar ou para volume baixo num número secundário.
 
-O mesmo webhook aceita payloads de Evolution, Z-API, UAZAPI e WAHA.
+O mesmo webhook aceita payloads de Evolution, WhatsMiau, Z-API, UAZAPI e WAHA. Para WhatsMiau, use o botão **Configurar webhook**; o ZapFlow gera e guarda um token cifrado. O endereço público do CRM precisa usar HTTPS, exigido pelo WhatsMiau para enviar cabeçalhos personalizados.
 
 > 🔐 **O webhook tem token.** Sem a assinatura da Meta, a mensagem só entra se vier com o token secreto (`?token=zwh_...` na URL ou no header `X-ZapFlow-Token`). Copie a URL completa em **Conexões → WhatsApp** e cadastre no seu gateway. **Se você já usava Evolution, Z-API, UAZAPI ou WAHA, troque a URL cadastrada pela nova**, senão as mensagens param de chegar.
-
-Os webhooks do CRM aceitam Evolution, Z-API, UAZAPI e WAHA. Para WhatsMiau, use o botão **Configurar webhook**; o ZapFlow gera e guarda um token cifrado. O endereço público do CRM precisa usar HTTPS, exigido pelo WhatsMiau para enviar cabeçalhos personalizados.
 
 ### Respostas automáticas
 

@@ -1,3 +1,4 @@
+import { logger } from './logger.mjs';
 /**
  * Camada inteligente da Consulta: fan-out multi-API, vínculo CRM,
  * ações (lead / esteira / cópia), typos e recusas com humor.
@@ -912,7 +913,7 @@ export function getMindMap(opts = {}) {
     const live = getLiveMindMap(opts);
     if (live?.nodes?.length) return live;
   } catch (err) {
-    console.warn('[getMindMap] fallback estático:', err.message);
+    logger.warn({ type: 'mindmap_fallback', err }, 'Mapa mental usando fallback estático');
   }
   // Fallback mínimo se o grafo falhar
   return {

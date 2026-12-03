@@ -1,3 +1,4 @@
+import { logger } from '../logger.mjs';
 /**
  * Hybrid Search — FTS5 + embeddings locais (sempre) + API embed se BYOK.
  */
@@ -35,7 +36,7 @@ try {
     );
   `);
 } catch (err) {
-  console.warn('[intel/search] FTS5 indisponível:', err.message);
+  logger.warn({ type: 'search_fts_unavailable', err }, 'Busca FTS5 indisponível');
 }
 
 function fold(s) {

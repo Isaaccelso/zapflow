@@ -354,10 +354,10 @@ export function OnboardingWizard({ data, initialStep = 'perfil', onClose, onFini
                       <input type="password" className="mono" value={agentesChatToken} onChange={(e) => setAgentesChatToken(e.target.value)} placeholder="agi_…" autoComplete="off" />
                     </label>
                     <label className="sys-field">
-                      <span>ID do canal autorizado</span>
-                      <input className="mono" value={agentesChatChannel} onChange={(e) => setAgentesChatChannel(e.target.value)} placeholder="UUID do canal" />
+                      <span>ID do canal autorizado <small>· opcional</small></span>
+                      <input className="mono" value={agentesChatChannel} onChange={(e) => setAgentesChatChannel(e.target.value)} placeholder="Selecionado automaticamente" />
                     </label>
-                    <p className="onb-sub span-2">Libere leitura e publicação para o app ZapFlow no canal do agente. A URL do webhook e a skill de atendimento ficam em Configurações → Conexões → IA → Agentes Chat.</p>
+                    <p className="onb-sub span-2">Libere leitura e publicação para o app ZapFlow no canal do agente. Se deixar o ID vazio, o ZapFlow seleciona automaticamente um canal em que o app pode publicar. A URL do webhook e a skill de atendimento ficam em Configurações → Conexões → IA → Agentes Chat.</p>
                   </div>
                 ) : (
                   <div className="sys-form-grid">
