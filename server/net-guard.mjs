@@ -17,6 +17,13 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 
+const EXTRA_PUBLIC_PORTS = new Set(
+  String(process.env.SSL_CHECK_ALLOWED_PORTS || '')
+    .split(',')
+    .map((value) => Number(value.trim()))
+    .filter((port) => Number.isInteger(port) && port > 0 && port <= 65535)
+);
+
 // Duas listas separadas: o BlockList mistura IPv4 com regras IPv6 (::/96 pegaria 8.8.8.8).
 const blocked4 = new net.BlockList();
 const blocked6 = new net.BlockList();
@@ -72,6 +79,19 @@ export const __netGuardTest = { lookup: null, allow: new Set() };
 
 const isBlocked = (ip) => !__netGuardTest.allow.has(ip) && isPrivateAddress(ip);
 
+/** Resolve e retorna os IPs públicos que podem ser fixados na conexão TLS. */
+export async function resolvePublicAddresses(hostname) {
+  const host = String(hostname || '').replace(/^\[|\]$/g, '');
+  const family = net.isIP(host);
+  if (family) {
+    if (isBlocked(host)) throw guardError();
+    return [{ address: host, family }];
+  }
+  return new Promise((resolve, reject) => {
+    resolvePublic(host, (error, addresses) => (error ? reject(error) : resolve(addresses)));
+  });
+}
+
 /** Resolve o nome e só devolve se TODOS os endereços forem públicos. */
 function resolvePublic(hostname, callback) {
   const lookup = __netGuardTest.lookup || dns.lookup;
@@ -105,6 +125,9 @@ function parseChecked(raw) {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw guardError('Só endereços http(s) são permitidos.');
   if (u.username || u.password) throw guardError('URL com usuário e senha não é permitida.');
+  const defaultPort = u.protocol === 'https:' ? 443 : 80;
+  const port = Number(u.port || defaultPort);
+  if (port !== defaultPort && !EXTRA_PUBLIC_PORTS.has(port)) throw guardError('A porta não é permitida pela política de rede.');
   const host = u.hostname.replace(/^\[|\]$/g, '');
   if (!host) throw guardError('URL sem endereço.');
   if (net.isIP(host) && isBlocked(host)) throw guardError();

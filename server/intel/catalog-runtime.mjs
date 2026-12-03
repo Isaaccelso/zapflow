@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PUBLIC_API_CATALOG } from '../api-catalog.mjs';
 import { getDecryptedConnectionConfig } from '../garimpo-system.mjs';
+import { checkSsl } from '../ssl-check.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const AUDIT_REPORT_PATH = path.resolve(__dirname, '..', '..', 'data', 'api-audit-report.json');
@@ -144,14 +145,40 @@ export function listCatalogTools({ category = '', q = '', limit = 40, onlyAvaila
     healthStatus: c.healthStatus,
     available: c.available,
     validationNote: c.validationNote || undefined,
-    needsInput: String(c.url || '').includes('{{input}}') || String(c.bodyTemplate || '').includes('{{input}}'),
+    needsInput: c.id === 'cat_ssl_check' || String(c.url || '').includes('{{input}}') || String(c.bodyTemplate || '').includes('{{input}}'),
   }));
 }
 
-export async function hitCatalog(id, input = '', { timeoutMs = 15000 } = {}) {
+export async function hitCatalog(id, input = '', { timeoutMs = 15000, force = false } = {}) {
   const tool = PUBLIC_API_CATALOG.find((c) => c.id === id);
   if (!tool) return { ok: false, error: `Ferramenta ${id} não encontrada.` };
   const param = String(input ?? tool.sampleInput ?? '').trim();
+  if (id === 'cat_ssl_check') {
+    if (!param) {
+      return {
+        ok: false,
+        toolId: id,
+        toolName: tool.name,
+        error: 'Informe o domínio ou a URL do site para validar o TLS.',
+        needInput: true,
+        sampleInput: 'exemplo.com.br',
+      };
+    }
+    const started = Date.now();
+    const json = await checkSsl(param, { force });
+    return {
+      ok: true,
+      status: 200,
+      ms: Date.now() - started,
+      url: `tls://${json.domain}${json.port ? `:${json.port}` : ''}`,
+      toolId: id,
+      toolName: tool.name,
+      json,
+      text: JSON.stringify(json),
+      input: param,
+    };
+  }
+
   const urlNeeds = String(tool.url || '').includes('{{input}}');
   const bodyNeeds = String(tool.bodyTemplate || '').includes('{{input}}');
   if ((urlNeeds || bodyNeeds) && !param) {
@@ -255,11 +282,16 @@ export async function hitCatalog(id, input = '', { timeoutMs = 15000 } = {}) {
     };
   } catch (err) {
     const isTimeout = err?.name === 'TimeoutError' || /timeout|aborted/i.test(err?.message || '');
+    const causeCode = typeof err?.cause?.code === 'string' ? err.cause.code : null;
+    const originalCode = typeof err?.code === 'string' ? err.code : null;
     return {
       ok: false,
       toolId: id,
       toolName: tool.name,
       error: isTimeout ? `Tempo limite excedido (${Math.round(timeoutMs / 1000)}s) na API externa.` : err.message,
+      errorCode: originalCode || causeCode,
+      errorCauseCode: causeCode,
+      errorStage: err?.stage || err?.cause?.stage || null,
       ms: Date.now() - started,
       input: param,
     };
