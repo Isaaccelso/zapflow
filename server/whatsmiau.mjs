@@ -26,7 +26,7 @@ function requiredConfig(config = {}) {
   }
   parsed.pathname = parsed.pathname.replace(/\/+$/, '');
   const configuredVersion = parsed.pathname.match(/\/(v[12])$/i)?.[1]?.toLowerCase();
-  // Self-hosted 0.3.x exposes v1; the official hosted API uses v2.
+  // WhatsMiau open source uses v1; the paid WhatsMiau Cloud API uses v2.
   const apiVersion = configuredVersion || (parsed.hostname.toLowerCase() === 'api.whatsmiau.dev' ? 'v2' : 'v1');
   parsed.pathname = parsed.pathname.replace(/\/v[12]$/i, '');
   const base = parsed.toString().replace(/\/+$/, '');
