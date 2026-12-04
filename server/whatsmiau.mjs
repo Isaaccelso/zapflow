@@ -24,9 +24,13 @@ function requiredConfig(config = {}) {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error('Use uma URL HTTP(S) do WhatsMiau sem credenciais, parâmetros ou fragmento.');
   }
-  parsed.pathname = parsed.pathname.replace(/\/+$/, '').replace(/\/v[12]$/i, '');
+  parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+  const configuredVersion = parsed.pathname.match(/\/(v[12])$/i)?.[1]?.toLowerCase();
+  // WhatsMiau open source uses v1; the paid WhatsMiau Cloud API uses v2.
+  const apiVersion = configuredVersion || (parsed.hostname.toLowerCase() === 'api.whatsmiau.dev' ? 'v2' : 'v1');
+  parsed.pathname = parsed.pathname.replace(/\/v[12]$/i, '');
   const base = parsed.toString().replace(/\/+$/, '');
-  return { base, apiKey, instancia };
+  return { base, apiVersion, apiKey, instancia };
 }
 
 export async function requestWhatsMiau(config, path, options = {}) {
@@ -35,8 +39,8 @@ export async function requestWhatsMiau(config, path, options = {}) {
 }
 
 async function requestWhatsMiauInternal(config, path, { method = 'GET', body, timeoutMs = 12000 } = {}) {
-  const { base, apiKey } = requiredConfig(config);
-  const endpoint = `${base}/v2${path.startsWith('/') ? path : `/${path}`}`;
+  const { base, apiVersion, apiKey } = requiredConfig(config);
+  const endpoint = `${base}/${apiVersion}${path.startsWith('/') ? path : `/${path}`}`;
   const headers = { apikey: apiKey };
   const requestId = currentRequestId();
   if (requestId) headers['X-Request-ID'] = requestId;
