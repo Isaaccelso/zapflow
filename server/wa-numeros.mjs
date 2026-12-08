@@ -23,6 +23,7 @@ import { CONNECTION_GROUPS, decryptSecret, encryptSecret } from './garimpo-syste
 import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
 import { mensagemDaMidia } from './midia-recebida.mjs';
 import { transcribeAudio } from './transcribe.mjs';
+import { contatoPorTelefone } from './telefone.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -137,7 +138,7 @@ export function numeroDoTelefone(phone, numeroId = null) {
     const n = lerNumero(numeroId);
     if (n?.ativo) return n;
   }
-  const c = db.prepare('SELECT wa_numero_id FROM contacts WHERE phone = ?').get(digitos(phone));
+  const c = contatoPorTelefone(db, phone, 'wa_numero_id');
   const daConversa = c?.wa_numero_id ? lerNumero(c.wa_numero_id) : null;
   return daConversa?.ativo ? daConversa : numeroPadrao();
 }

@@ -5,6 +5,7 @@
 import { db, uid } from './db.mjs';
 import { PUBLIC_API_CATALOG } from './api-catalog.mjs';
 import { getLiveMindMap, rebuildKnowledgeGraph } from './intel/graph.mjs';
+import { contatoPorTelefone } from './telefone.mjs';
 
 function onlyDigits(s) {
   return String(s || '').replace(/\D/g, '');
@@ -806,7 +807,7 @@ export function applyConsultAction(body = {}) {
       // telefone sintético único pra não travar lead PJ sem número público
       phone = `55${Date.now().toString().slice(-9)}`;
     }
-    const existing = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(phone);
+    const existing = contatoPorTelefone(db, phone);
     if (existing) {
       return enrichExisting(
         existing,

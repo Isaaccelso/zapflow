@@ -109,6 +109,8 @@ import {
 } from './lib/executive-report-pdf';
 import { restoreSavedThemeOnBoot } from './lib/pagecraft-themes';
 import { carregarFotos } from './lib/fotos';
+import { telefoneCasaComBusca } from './lib/busca-telefone';
+import { MODO_PADRAO, criarTrava, depoisDeEnviar, trocarConversa, type ModoEnvio, type Rascunhos } from './lib/rascunhos';
 import { MeuPerfil } from './components/MeuPerfil';
 import { FaixaVerComo } from './components/FaixaVerComo';
 import { Avatar } from './components/ui/Kit';
@@ -330,8 +332,14 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [composerText, setComposerText] = useState('');
   const composerRef = useRef<HTMLInputElement>(null);
-  const [sendMode, setSendMode] = useState<'human' | 'simulate_client' | 'nota'>('simulate_client');
+  const [sendMode, setSendMode] = useState<ModoEnvio>(MODO_PADRAO);
   const [sending, setSending] = useState(false);
+  // Rascunho de cada conversa e a conversa dona do texto que está no campo (ver lib/rascunhos).
+  const rascunhosRef = useRef<Rascunhos>({});
+  const conversaDoCampoRef = useRef('');
+  const composerTextRef = useRef('');
+  composerTextRef.current = composerText;
+  const travaEnvioRef = useRef(criarTrava());
   const [toast, setToast] = useState<string | null>(null);
 
   const [newContactName, setNewContactName] = useState('');
@@ -1070,6 +1078,14 @@ export default function App() {
   const versaoContatosRef = useRef('');
   useEffect(() => {
     openContactRef.current = selectedContactId;
+    // Trocou de conversa: o texto fica guardado com o cliente para quem foi escrito.
+    if (conversaDoCampoRef.current !== selectedContactId) {
+      const r = trocarConversa(rascunhosRef.current, conversaDoCampoRef.current, composerTextRef.current, selectedContactId);
+      rascunhosRef.current = r.rascunhos;
+      conversaDoCampoRef.current = selectedContactId;
+      setComposerText(r.texto);
+      setSendMode(r.modo);
+    }
   }, [selectedContactId]);
 
   const loadMessages = async (cid: string) => {
@@ -1291,6 +1307,7 @@ export default function App() {
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.phone.toLowerCase().includes(q) ||
+        telefoneCasaComBusca(c.phone, q) ||
         (c.dossier?.pain || '').toLowerCase().includes(q)
     );
   }, [contatosDaCaixa, filaFiltro, atendimento.eu, contactSearch]);
@@ -1349,9 +1366,24 @@ export default function App() {
     showToast('Cobrança Pix gerada com QR Code');
   };
 
+  // Texto enviado sai do campo (ou do rascunho, se a pessoa já trocou de conversa).
+  const limparEnviado = (enviadoPara: string, textoEnviado: string) => {
+    const r = depoisDeEnviar(rascunhosRef.current, {
+      enviadoPara,
+      textoEnviado,
+      conversaAberta: openContactRef.current,
+      textoAtual: composerTextRef.current,
+    });
+    rascunhosRef.current = r.rascunhos;
+    if (r.texto !== composerTextRef.current) setComposerText(r.texto);
+  };
+
   const handleSendMessage = async () => {
     if (!selectedContact || !composerText.trim()) return;
+    // Enter duas vezes rápido: a segunda é ignorada enquanto a primeira está saindo.
+    if (!travaEnvioRef.current.pegar()) return;
     const text = composerText;
+    const para = selectedContact.id;
     setSending(true);
     if (sendMode === 'nota') {
       // Nota interna: fica só para a equipe, não vai para o WhatsApp nem para a IA.
@@ -1363,12 +1395,13 @@ export default function App() {
         });
         const out = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(out.error || `o servidor respondeu ${res.status}`);
-        setComposerText((cur) => (cur === text ? '' : cur));
+        limparEnviado(para, text);
         await loadMessages(selectedContact.id);
         showToast('Nota interna salva. O cliente não vê.');
       } catch (err) {
         showToast(`Não deu para salvar a nota (${err instanceof Error ? err.message : 'erro de rede'}). O texto continua no campo.`);
       } finally {
+        travaEnvioRef.current.soltar();
         setSending(false);
       }
       return;
@@ -1382,13 +1415,15 @@ export default function App() {
       const out = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(out.error || `o servidor respondeu ${res.status}`);
       // Só limpa depois de salvo, e só se a pessoa não começou a digitar outra coisa.
-      setComposerText((cur) => (cur === text ? '' : cur));
+      limparEnviado(para, text);
       await Promise.all([loadMessages(selectedContact.id), loadBootstrap()]);
-      if (out.simulated) showToast(`Respondido por ${out.aiReply?.agentName || 'Agente IA'}`);
+      if (out.repetida) showToast('Essa mensagem já tinha saído agora há pouco.');
+      else if (out.simulated) showToast(`Respondido por ${out.aiReply?.agentName || 'Agente IA'}`);
       else showToast(out.sentViaWhatsApp ? 'Mensagem enviada no WhatsApp' : 'Salvo na conversa (ligue o QR para envio real)');
     } catch (err) {
       showToast(`Não foi possível enviar (${err instanceof Error ? err.message : 'erro de rede'}). O texto continua no campo.`);
     } finally {
+      travaEnvioRef.current.soltar();
       setSending(false);
     }
   };
@@ -2753,7 +2788,7 @@ export default function App() {
                                 : sendMode === 'nota'
                                   ? 'Nota interna: só a equipe vê, o cliente não recebe'
                                   : sendMode === 'simulate_client'
-                                  ? 'Digite, cole uma foto (Ctrl+V) ou grave sua voz...'
+                                  ? 'Teste: escreva como se fosse o cliente (não vai para o WhatsApp)'
                                   : 'Escreva no WhatsApp, envie foto ou grave sua voz...'
                             }
                             value={composerText}

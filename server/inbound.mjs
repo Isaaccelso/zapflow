@@ -3,6 +3,7 @@
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
+import { contatoPorTelefone } from './telefone.mjs';
 
 const FUSO = 'America/Sao_Paulo';
 
@@ -162,7 +163,7 @@ export function recordOutgoingFromPhone({ phone, text, waId, numeroId = null }) 
   if (waId && db.prepare("SELECT 1 FROM messages WHERE json_extract(meta_json, '$.waId') = ? LIMIT 1").get(waId)) {
     return { duplicate: true };
   }
-  const contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(clean);
+  const contact = contatoPorTelefone(db, clean);
   if (!contact) return { ignored: true };
   const now = new Date().toISOString();
   const id = uid('msg');
@@ -272,7 +273,13 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   }
   const now = new Date().toISOString();
 
-  let contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(clean);
+  // Cadastrado na mão sem o 55, ou com o 9 que o WhatsApp não manda: continua sendo a mesma pessoa.
+  let contact = contatoPorTelefone(db, clean);
+  if (contact && contact.phone !== clean) {
+    // Daqui para frente o telefone guardado é o que o WhatsApp usa (é por ele que a resposta sai).
+    db.prepare('UPDATE contacts SET phone = ? WHERE id = ?').run(clean, contact.id);
+    contact = { ...contact, phone: clean };
+  }
   // Cliente transferido para outra unidade: a conversa nova vai para lá (V2). Aqui fica só o registro.
   if (contact?.transferido_para && saltos < 3 && encaminharTransferidos()) {
     const { idsDasUnidadesAtivas } = await import('./rede.mjs');

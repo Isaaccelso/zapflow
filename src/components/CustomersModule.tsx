@@ -27,6 +27,7 @@ import {
 import type { BootstrapData, Contact, OrderItem } from '../types';
 import { CHANNELS, ChannelId, ChannelMark, ChannelTag, brl, channelOf, cleanName, fmtPhone, initials, pct, relTime } from './origin';
 import { CustomerSheet360 } from './CustomerSheet360';
+import { telefoneCasaComBusca } from '../lib/busca-telefone';
 
 // O status é o ciclo do cliente, calculado no servidor (carteira.mjs): o mesmo da carteira e da Gestão.
 type Status = 'lead' | 'ativo' | 'em_risco' | 'inativo' | 'perdido';
@@ -161,7 +162,7 @@ export function CustomersModule({
       if (filter !== 'todos' && r.status !== filter) return false;
       if (channelFilter !== 'todos' && r.channel !== channelFilter) return false;
       if (!q) return true;
-      return [r.c.name, r.c.phone, r.c.email, r.c.city, r.c.origin_campaign, ...(r.c.dossier?.tags || [])].some((v) => String(v || '').toLowerCase().includes(q));
+      return telefoneCasaComBusca(r.c.phone, q) || [r.c.name, r.c.phone, r.c.email, r.c.city, r.c.origin_campaign, ...(r.c.dossier?.tags || [])].some((v) => String(v || '').toLowerCase().includes(q));
     });
     list = list.sort((a, b) =>
       sort === 'ltv' ? b.revenue - a.revenue : sort === 'nome' ? cleanName(a.c.name).localeCompare(cleanName(b.c.name)) : b.lastActivity.localeCompare(a.lastActivity)

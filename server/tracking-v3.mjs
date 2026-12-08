@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto';
 import { db, getSetting, setSetting, uid, aoAbrirUnidade, naRequisicao, localDate } from './db.mjs';
+import { contatoPorTelefone } from './telefone.mjs';
 
 // ============================================================================
 // 1. SCHEMA SQLITE 3.0 (Compatível e Idempotente)
@@ -588,7 +589,7 @@ export function linkVisitorToContact({ visitorId, phone = '', email = '', name =
     }
   }
   if (!contact && cleanPhone) {
-    contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(cleanPhone);
+    contact = contatoPorTelefone(db, cleanPhone);
   }
   if (!contact && cleanEmail) {
     contact = db.prepare('SELECT * FROM contacts WHERE LOWER(email) = ?').get(cleanEmail);

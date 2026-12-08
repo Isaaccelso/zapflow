@@ -42,6 +42,7 @@ import {
 import type { BootstrapData, Contact, KanbanHistoryItem, OrderItem } from '../types';
 import { EnergyBar, RingGauge, SegmentBlocks } from './BentoWidgets';
 import { emitZapFlowSync } from '../lib/liveSync';
+import { telefoneCasaComBusca } from '../lib/busca-telefone';
 
 const KANBAN_MIME = 'application/x-zapflow-kanban';
 
@@ -375,6 +376,7 @@ export function KanbanModule({
         return (
           c.name.toLowerCase().includes(q) ||
           (c.phone || '').includes(q) ||
+          telefoneCasaComBusca(c.phone, q) ||
           (c.dossier?.pain || '').toLowerCase().includes(q)
         );
       }),

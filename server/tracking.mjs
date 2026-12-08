@@ -9,6 +9,7 @@ import { recordTouchpoint } from './tracking-v3.mjs';
 import { geocodificarPendentes } from './mapa.mjs';
 import { registerTrackingV3Routes } from './tracking-routes-v3.mjs';
 import { celulaCsv } from './csv.mjs';
+import { contatoPorTelefone, telefoneIncompleto, telefoneParaGuardar } from './telefone.mjs';
 
 const REF_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const REF_RE = /\bZF([A-HJ-NP-Z2-9]{5})\b/i;
@@ -407,9 +408,12 @@ export function registerTrackingRoutes(app, { getConnectedNumber } = {}) {
   app.post('/api/customers', (req, res) => {
     const b = req.body || {};
     const name = String(b.name || '').trim();
-    const phone = String(b.phone || '').replace(/\D/g, '');
+    const phone = telefoneParaGuardar(b.phone);
     if (!name || !phone) return res.status(400).json({ error: 'Nome e telefone são obrigatórios.' });
-    if (db.prepare('SELECT 1 FROM contacts WHERE phone = ?').get(phone)) return res.status(409).json({ error: 'Já existe um contato com esse telefone.' });
+    if (telefoneIncompleto(phone)) return res.status(400).json({ error: 'Telefone incompleto: coloque o DDD e o número.' });
+    // Mesmo telefone com ou sem 55, com ou sem o 9: é a mesma pessoa.
+    const jaExiste = contatoPorTelefone(db, phone, 'id, name');
+    if (jaExiste) return res.status(409).json({ error: `Já existe um contato com esse telefone: ${jaExiste.name}.`, contactId: jaExiste.id });
     const id = uid('cnt');
     const now = new Date().toISOString();
     db.prepare(
@@ -430,9 +434,15 @@ export function registerTrackingRoutes(app, { getConnectedNumber } = {}) {
     const cur = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
     if (!cur) return res.status(404).json({ error: 'Cliente não encontrado' });
     const contact = { ...cur, dossier: JSON.parse(cur.dossier_json || '{}') };
+    // Pedido é do cliente pelo vínculo (contact_id). Pedido antigo sem vínculo entra pelo nome
+    // só quando nenhum outro cliente tem o mesmo nome: duas "Ana Paula" não veem os pedidos uma da outra.
+    const homonimos = db.prepare('SELECT COUNT(*) n FROM contacts WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))').get(cur.name).n;
     const orders = db
-      .prepare('SELECT * FROM orders WHERE contact_id = ? OR LOWER(customer_name) = LOWER(?) ORDER BY created_at DESC')
-      .all(cur.id, cur.name)
+      .prepare(
+        `SELECT * FROM orders WHERE contact_id = ? OR (? = 1 AND (contact_id IS NULL OR contact_id = '') AND LOWER(TRIM(customer_name)) = LOWER(TRIM(?)))
+         ORDER BY created_at DESC`
+      )
+      .all(cur.id, homonimos, cur.name)
       .map((r) => ({ ...r }));
     const proposals = db
       .prepare('SELECT * FROM proposals WHERE contact_id = ? ORDER BY created_at DESC')

@@ -15,6 +15,7 @@ import { registrarEvento, autorDaRequisicao } from './rastro.mjs';
 import { localizar, pontoDaUnidade } from './mapa.mjs';
 import { getValidStages } from './kanban.mjs';
 import { criarAviso } from './avisos.mjs';
+import { contatoPorTelefone } from './telefone.mjs';
 
 for (const sql of [
   'ALTER TABLE contacts ADD COLUMN transferido_para TEXT',
@@ -111,7 +112,7 @@ export function transferirCliente(clienteId, { unidadeId, motivo }, req) {
 
   // 1) Destino: cria (ou junta) o cliente. Roda no banco da outra unidade.
   const recebido = naUnidade(destino.id, () => {
-    const existente = db.prepare('SELECT id, name FROM contacts WHERE phone = ?').get(c.phone);
+    const existente = contatoPorTelefone(db, c.phone, 'id, name');
     const etapas = new Set(getValidStages('commercial').map((s) => s.id));
     let id = existente?.id;
     db.exec('BEGIN IMMEDIATE');

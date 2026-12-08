@@ -2,6 +2,7 @@
 // entre o seletor da barra lateral e a tela Rede.
 import { useSyncExternalStore } from 'react';
 import { definirValoresOcultos } from './valores';
+import { guardarUnidadeDaAba } from './unidade-da-aba';
 
 export type Unidade = {
   id: string;
@@ -51,6 +52,8 @@ export async function carregarRede(): Promise<EstadoRede> {
   const r = await fetch('/api/rede');
   if (!r.ok) throw new Error('Não foi possível carregar a rede.');
   const j = await r.json();
+  // Esta aba fica nesta unidade, mesmo que outra aba troque (ver lib/unidade-da-aba).
+  guardarUnidadeDaAba(j.unidadeAtual?.id);
   publicar({ carregado: true, dono: Boolean(j.dono), unidadeAtual: j.unidadeAtual, empresaAtual: j.empresaAtual, empresas: j.empresas || [] });
   return estado;
 }
@@ -77,6 +80,7 @@ export async function abrirUnidade(unidadeId: string, aba?: string) {
     const j = await r.json().catch(() => ({}));
     throw new Error(j.error || 'Não foi possível abrir a unidade.');
   }
+  guardarUnidadeDaAba(unidadeId);
   // Abrir uma unidade é entrar no ambiente dela (e não na Central nem na escolha).
   definirEntrada('empresa');
   // A aba aberta era da unidade anterior (ou da Equipe): a nova começa do começo.

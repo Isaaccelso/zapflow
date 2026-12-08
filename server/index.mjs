@@ -99,6 +99,7 @@ import { createAgentUpdateHandler } from './agent-update.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import './indices.mjs';
+import { contatoPorTelefone, telefoneParaGuardar } from './telefone.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -1151,10 +1152,14 @@ app.get('/api/consult/contacts', (req, res) => {
 });
 app.post('/api/contacts', (req, res) => {
   const { name, phone, niche = 'geral', stage = 'novo', deal_value = 0 } = req.body || {};
-  if (!name || !phone) return res.status(400).json({ error: 'Nome e telefone são obrigatórios.' });
+  if (!name || !phone || !String(name).trim()) return res.status(400).json({ error: 'Nome e telefone são obrigatórios.' });
+  const cleanPhone = telefoneParaGuardar(phone);
+  // Mesmo telefone com ou sem 55, com ou sem o 9: é a mesma pessoa. (Esta rota é a das integrações:
+  // telefone curto continua aceito aqui; o cadastro da tela, /api/customers, recusa.)
+  const jaExiste = contatoPorTelefone(db, cleanPhone, 'id, name');
+  if (jaExiste) return res.status(409).json({ error: `Já existe um contato com esse telefone: ${jaExiste.name}.`, contactId: jaExiste.id });
   const id = uid('cnt');
   const now = new Date().toISOString();
-  const cleanPhone = String(phone).replace(/\D/g, '') || phone;
   try {
     db.prepare(
       'INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -1275,6 +1280,8 @@ app.post('/api/contacts/:id/pix', async (req, res) => {
   res.json({ ok: true, messageId: mid, pix, aiPausedUntil, ...wa });
 });
 
+const ENVIOS_RECENTES = new Map();
+const JANELA_ENVIO_REPETIDO_MS = 5000;
 app.post('/api/contacts/:id/send', async (req, res) => {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
@@ -1295,6 +1302,17 @@ app.post('/api/contacts/:id/send', async (req, res) => {
 
   // Quem escreveu fica na mensagem. Número com "assinar" manda o nome do atendente em cima.
   const autor = autorDaMensagem(req);
+  // Clique duplo / Enter repetido: a mesma mensagem, do mesmo atendente, para o mesmo cliente,
+  // em poucos segundos, sai uma vez só (o cliente não recebe repetido no WhatsApp).
+  const chaveRepetida = `${contact.id}|${autor.autorId || 'dono'}|${text}`;
+  const ultimaIgual = ENVIOS_RECENTES.get(chaveRepetida);
+  if (ultimaIgual && Date.now() - ultimaIgual < JANELA_ENVIO_REPETIDO_MS) {
+    return res.json({ ok: true, repetida: true, sentViaWhatsApp: false });
+  }
+  ENVIOS_RECENTES.set(chaveRepetida, Date.now());
+  if (ENVIOS_RECENTES.size > 500) {
+    for (const [k, t] of ENVIOS_RECENTES) if (Date.now() - t > JANELA_ENVIO_REPETIDO_MS) ENVIOS_RECENTES.delete(k);
+  }
   const numero = numeroDoTelefone(contact.phone);
   const saida = numero?.assinar && autor.autorId ? `*${autor.autorNome}:*\n${text}` : text;
   const wa = await sendWhatsAppText(contact.phone, saida, { typing: false }); // escrita pelo atendente: sai na hora
