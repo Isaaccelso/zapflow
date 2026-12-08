@@ -75,6 +75,7 @@ O instalador confere o Node.js antes de tudo: se não tiver, instala; se for ant
 
 ## Atualizações
 
+- **08/12/2026 · A mega atualização: o ZapFlow não é mais só um CRM.** Agora ele toca a operação inteira. **Minha mesa:** cada pessoa abre o sistema no que é dela (vendedor, financeiro, atendimento, gestor). **Central** para várias empresas e unidades: placar, fila, equipe, agenda e um mapa ao vivo dos clientes. Cargos e permissões com alcance. A proposta aceita vira contrato, e o contrato vira processo com etapas, prazos e travas, tudo na ficha do cliente. Regras, campos e automações do seu jeito, sem nicho. Vários números de WhatsApp por unidade, cada um no seu processo (se um cai, os outros seguem). Sino de avisos, chat da equipe, transferência de cliente entre unidades, e aguenta 10 mil clientes. Na primeira conta, um passo a passo mostra onde clicar. E o QR Code não abre mais conexões duplicadas com cliques repetidos (achado do [@nortjota](https://github.com/nortjota), [issue #56](https://github.com/matheusmongarde/zapflow/issues/56)). ⚠️ Faça backup da pasta `data/` antes de atualizar; veja [Como atualizar](#como-atualizar).
 - **04/12/2026 · Casa arrumada e blindada. 🚀 Amanhã (05/12) sai uma MEGA atualização!** Hoje foi faxina e segurança: mensagem recebida no WhatsApp com script (foto, documento, áudio ou SVG disfarçado) é barrada, o arquivo é conferido pelos bytes e não pelo que o remetente diz, foto do cliente chega borrada até você clicar, arquivo gigante que mente o tamanho é recusado, a IA não repassa as próprias regras para quem pede, o servidor recusa o ataque *node2shell* (CVE-2026-111497, falha do Brotli no Node), e o painel ganhou CSP sem script inline. Tudo testado com as ferramentas da seção [Segurança testada](#segurança-testada).
 - **02/12/2026 · Sou eu de novo.** ⚠️ **Correção de segurança, atualize:** rotas da API escritas com maiúsculas (`/API/...`) respondiam sem login; quem tem instalação exposta na internet deve atualizar e trocar o token do MCP, as chaves `zf_` e as credenciais salvas em Conexões. A conversa agora atualiza sozinha (sem F5). O botão **Follow-up** coloca a mensagem no campo para você revisar antes de enviar, e o modelo dele fica em **Respostas automáticas** (com chave de IA, a IA reescreve a partir dele). O webhook (Evolution, Z-API, UAZAPI) ignora grupo, status e mensagem do próprio número, e o cliente não recebe mais o aviso interno "configure sua chave". O SDK de rastreamento volta a entregar eventos de sites de outra origem. Achados do [@xCONEx](https://github.com/xCONEx), do [@gabrielfpassos02-debug](https://github.com/gabrielfpassos02-debug) e do pessoal no X; as correções foram reescritas aqui, com teste. Valeu!
 - **02/12/2026 · Atendimento mais humano.** A IA espera o cliente terminar de mandar mensagens seguidas e responde a sequência inteira de uma vez. Quando você responde (pelo ZapFlow, com Pix ou direto do celular), a IA pausa naquele contato; o botão **Pausar IA / Devolver para IA** fica no topo da conversa. Respostas automáticas saem com "digitando..." e uma de cada vez por contato. Áudio (com transcrição, se configurada em Conexões → Transcrição), foto e documento recebidos entram na conversa. Conversas usáveis no celular, telas carregadas sob demanda e fontes servidas pelo próprio ZapFlow. Ideias do [@WalissonVinicius](https://github.com/WalissonVinicius).
@@ -185,6 +186,20 @@ npm start
 ```
 
 Abra <http://127.0.0.1:4180>. Se o Node for antigo, o `npm ci` para e explica como atualizar.
+
+### Como atualizar
+
+Dentro da pasta do ZapFlow, com ele parado:
+
+```bash
+cp -r data data-backup   # backup antes de tudo (no Windows: Copy-Item data data-backup -Recurse)
+git pull
+npm ci
+npm run build
+npm start
+```
+
+Se o `git pull` der erro por causa da arrumação de 04/12, veja o aviso no topo desta página.
 
 ### Docker e Dokploy
 
@@ -299,7 +314,6 @@ server/whatsapp-dispatcher.mjs  API oficial da Meta e webhook
 server/intel/            Consulta, busca, memória, grafo e ferramentas
 src/                     Aplicação React e módulos visuais
 scripts/                 Auditorias, geração de corpus e testes isolados
-docs/                    Documentação específica da Consulta
 data/                    Banco local, configuração e arquivos gerados
 dist/                    Build de produção da interface
 ```
@@ -360,11 +374,6 @@ zap.sh -cmd -quickurl https://seu-dominio.com.br -quickout relatorio.json
 ## Documentação relacionada
 
 - [Termos de Uso](./TERMOS-DE-USO.md)
-- [Método da Consulta](./CONSULT-METHOD.md)
-- [Consulta 2.0](./docs/CONSULTA-2.0.md)
-- [Consulta 2.1](./docs/CONSULTA-2.1.md)
-- [Consulta Operacional](./docs/CONSULTA-OPERACIONAL.md)
-- [Guia de design](./DESIGN.md)
 
 ## Projeto
 
@@ -376,6 +385,7 @@ ZapFlow OS é desenvolvido por [Matheus Mongarde](https://github.com/matheusmong
 - [@WalissonVinicius](https://github.com/WalissonVinicius): auditoria de bugs e segurança e as ideias de atendimento humano (IA que espera o cliente, pausa com o atendente, mídia na conversa) (achados reportados).
 - [@euchicosousa](https://github.com/euchicosousa): achou o erro de `max_tokens` nos modelos novos da OpenAI, como o GPT-6 ([issue #46](https://github.com/matheusmongarde/zapflow/issues/46), 03/12/2026).
 - [@Verifiedlabs](https://github.com/Verifiedlabs): pesquisa de segurança e aviso responsável sobre o filtro de endereços internos ([issue #47](https://github.com/matheusmongarde/zapflow/issues/47), 03/12/2026).
+- [@nortjota](https://github.com/nortjota): achou as conexões duplicadas quando se clica várias vezes em "Gerar QR Code" e o QR que só aparecia com F5 no primeiro acesso ([issue #56](https://github.com/matheusmongarde/zapflow/issues/56), 08/12/2026).
 
 ### Dedicatória
 

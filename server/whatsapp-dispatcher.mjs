@@ -1,7 +1,19 @@
 import crypto from 'crypto';
-import { getSetting, setSetting } from './db.mjs';
+import { getSetting, setSetting, comUnidade } from './db.mjs';
 import { getDecryptedConnectionConfig } from './garimpo-system.mjs';
-import { sendWhatsAppText as sendBaileysText, getWhatsAppStatus } from './baileys.mjs';
+import { getWhatsAppStatus } from './baileys.mjs';
+import {
+  enviarPorApi,
+  enviarTexto,
+  formatarNumero,
+  listarNumeros,
+  numeroDoTelefone,
+  numeroDoWebhook,
+  numeroMetaAssinado,
+  numeroMetaPorVerifyToken,
+  numeroPadrao,
+  temNumeros,
+} from './wa-numeros.mjs';
 
 // Segredo do webhook: vai na URL cadastrada no gateway (?token=) ou no header X-ZapFlow-Token.
 // Sem ele (ou sem a assinatura da Meta), qualquer um que alcançasse o servidor injetava mensagens
@@ -40,140 +52,25 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
   const digits = cleanDigits(phone);
   if (!digits || !text) return { sent: false, reason: 'Telefone ou mensagem vazios.' };
 
+  // Unidade com números cadastrados: sai pelo número da conversa (ou o padrão).
+  if (temNumeros()) {
+    const r = await enviarTexto(numeroDoTelefone(digits, opts.numeroId || null), digits, text, opts);
+    return { ...r, official: r.provider === 'meta' };
+  }
+
+  // Configuração antiga (um provedor só, em Conexões).
   const provider = getActiveWhatsAppProvider();
-
-  if (provider === 'meta') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
-    if (!cfg.phoneNumberId || !cfg.token) {
-      return { sent: false, provider: 'meta', reason: 'API Oficial da Meta não configurada (Phone Number ID ou Token ausente).' };
-    }
-    try {
-      const resp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(cfg.phoneNumberId)}/messages`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cfg.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: digits,
-          type: 'text',
-          text: { preview_url: false, body: String(text) },
-        }),
-        signal: AbortSignal.timeout(12000),
-      });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        return {
-          sent: false,
-          provider: 'meta',
-          reason: json?.error?.message || `Meta Cloud API HTTP ${resp.status}`,
-        };
-      }
-      return { sent: true, provider: 'meta', official: true, messageId: json?.messages?.[0]?.id || null };
-    } catch (err) {
-      return { sent: false, provider: 'meta', reason: err?.message || 'Erro de rede na Meta Cloud API.' };
-    }
-  }
-
-  if (provider === 'evolution') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'evolution');
-    if (!cfg.url || !cfg.apiKey || !cfg.instancia) {
-      return { sent: false, provider: 'evolution', reason: 'Evolution API incompleta.' };
-    }
-    try {
-      const base = cfg.url.replace(/\/+$/, '');
-      const resp = await fetch(`${base}/message/sendText/${encodeURIComponent(cfg.instancia)}`, {
-        method: 'POST',
-        headers: { apikey: cfg.apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ number: digits, text: String(text) }),
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!resp.ok) return { sent: false, provider: 'evolution', reason: `Evolution HTTP ${resp.status}` };
-      return { sent: true, provider: 'evolution', official: false };
-    } catch (err) {
-      return { sent: false, provider: 'evolution', reason: err?.message || 'Erro Evolution API' };
-    }
-  }
-
-  if (provider === 'zapi') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'zapi');
-    if (!cfg.instancia || !cfg.token) {
-      return { sent: false, provider: 'zapi', reason: 'Z-API incompleta.' };
-    }
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (cfg.clientToken) headers['Client-Token'] = cfg.clientToken;
-      const resp = await fetch(
-        `https://api.z-api.io/instances/${encodeURIComponent(cfg.instancia)}/token/${encodeURIComponent(cfg.token)}/send-text`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ phone: digits, message: String(text) }),
-          signal: AbortSignal.timeout(12000),
-        }
-      );
-      if (!resp.ok) return { sent: false, provider: 'zapi', reason: `Z-API HTTP ${resp.status}` };
-      return { sent: true, provider: 'zapi', official: false };
-    } catch (err) {
-      return { sent: false, provider: 'zapi', reason: err?.message || 'Erro Z-API' };
-    }
-  }
-
-  if (provider === 'uazapi') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'uazapi');
-    if (!cfg.url || !cfg.token) {
-      return { sent: false, provider: 'uazapi', reason: 'UAZAPI incompleta.' };
-    }
-    try {
-      const base = cfg.url.replace(/\/+$/, '');
-      const resp = await fetch(`${base}/send/text`, {
-        method: 'POST',
-        headers: { token: cfg.token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ number: digits, text: String(text) }),
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!resp.ok) return { sent: false, provider: 'uazapi', reason: `UAZAPI HTTP ${resp.status}` };
-      return { sent: true, provider: 'uazapi', official: false };
-    } catch (err) {
-      return { sent: false, provider: 'uazapi', reason: err?.message || 'Erro UAZAPI' };
-    }
-  }
-
-  if (provider === 'waha') {
-    const cfg = getDecryptedConnectionConfig('whatsapp', 'waha');
-    if (!cfg.url) {
-      return { sent: false, provider: 'waha', reason: 'WAHA não configurado.' };
-    }
-    try {
-      const base = cfg.url.replace(/\/+$/, '');
-      const headers = { 'Content-Type': 'application/json' };
-      if (cfg.apiKey) headers['X-Api-Key'] = cfg.apiKey;
-      const resp = await fetch(`${base}/api/sendText`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          session: cfg.session || 'default',
-          chatId: `${digits}@c.us`,
-          text: String(text),
-        }),
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!resp.ok) return { sent: false, provider: 'waha', reason: `WAHA HTTP ${resp.status}` };
-      return { sent: true, provider: 'waha', official: false };
-    } catch (err) {
-      return { sent: false, provider: 'waha', reason: err?.message || 'Erro WAHA' };
-    }
-  }
-
-  // Fallback: Baileys local (não oficial)
-  const res = await sendBaileysText(phone, text, opts);
-  return { ...res, sent: Boolean(res.sentViaWhatsApp), provider: 'baileys', official: false };
+  if (provider === 'baileys') return { sent: false, provider: 'baileys', official: false, reason: 'WhatsApp não conectado (salvo na inbox local).' };
+  return enviarPorApi(provider, getDecryptedConnectionConfig('whatsapp', provider), digits, text);
 }
 
 export function getWhatsAppStatusUnified() {
   const base = getWhatsAppStatus();
+  if (temNumeros()) {
+    const padrao = numeroPadrao();
+    const numeros = listarNumeros().map(formatarNumero);
+    return { ...base, activeProvider: padrao.provedor, official: padrao.provedor === 'meta', numeros, conectados: numeros.filter((n) => n.status === 'connected').length };
+  }
   const activeProvider = getActiveWhatsAppProvider();
   if (activeProvider === 'meta') {
     const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
@@ -200,6 +97,7 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
     const token = req.query['hub.verify_token'];
     const challenge = req.query['hub.challenge'];
     const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
+    if (mode === 'subscribe' && token && numeroMetaPorVerifyToken(String(token))) return res.status(200).send(String(challenge || ''));
     if (mode === 'subscribe' && cfg.verifyToken && token === cfg.verifyToken) {
       return res.status(200).send(String(challenge || ''));
     }
@@ -208,25 +106,39 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
 
   // URL do webhook com o token, para o painel (rota autenticada: só a /api/whatsapp/webhook é pública).
   app.get('/api/whatsapp/webhook-info', (req, res) => {
-    res.json({ ok: true, token: getWebhookToken(), path: '/api/whatsapp/webhook' });
+    res.json({ ok: true, token: getWebhookToken(), path: comUnidade('/api/whatsapp/webhook') });
   });
 
   // Official Meta Cloud API Webhook Receiver (+ generic JSON webhook for Evolution/Z-API/WAHA)
   app.post('/api/whatsapp/webhook', async (req, res) => {
     try {
-      const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
       const sig = req.headers['x-hub-signature-256'];
+      // Unidade com números: cada número tem o próprio token (?n=&token=) ou o App Secret da Meta.
+      let numero = null;
+      if (temNumeros()) {
+        const tokenDado = String(req.query?.token || req.headers['x-zapflow-token'] || '');
+        numero = numeroDoWebhook(req.query?.n ? String(req.query.n) : null, tokenDado);
+        if (!numero && sig) {
+          numero = numeroMetaAssinado(req.rawBody || Buffer.from(JSON.stringify(req.body || {})), String(sig));
+          if (!numero) return res.status(401).json({ error: 'Assinatura X-Hub-Signature-256 inválida.' });
+        }
+        // URL antiga (token da unidade): entra pelo número padrão.
+        if (!numero && !req.query?.n && hasValidWebhookToken(req)) numero = numeroPadrao();
+        if (!numero) return res.status(401).json({ error: 'Webhook sem token válido para este número. Use a URL mostrada em Conexões → WhatsApp.' });
+      }
+      const entrar = (dados) => onIncomingMessage({ ...dados, numero, provider: numero?.provedor || dados.provider });
+      const cfg = getDecryptedConnectionConfig('whatsapp', 'meta');
       // Aceita a assinatura da Meta (com o App Secret configurado) OU o token do webhook. Antes, sem o
       // header de assinatura, nada era conferido.
       let signedByMeta = false;
-      if (cfg.appSecret && sig && req.body) {
+      if (!numero && cfg.appSecret && sig && req.body) {
         const expected = 'sha256=' + crypto.createHmac('sha256', cfg.appSecret).update(req.rawBody || Buffer.from(JSON.stringify(req.body))).digest('hex');
         if (String(sig).length !== expected.length || !crypto.timingSafeEqual(Buffer.from(String(sig)), Buffer.from(expected))) {
           return res.status(401).json({ error: 'Assinatura X-Hub-Signature-256 inválida.' });
         }
         signedByMeta = true;
       }
-      if (!signedByMeta && !hasValidWebhookToken(req)) {
+      if (!numero && !signedByMeta && !hasValidWebhookToken(req)) {
         return res.status(401).json({ error: 'Webhook sem assinatura da Meta e sem token válido. Use a URL mostrada em Conexões → WhatsApp.' });
       }
 
@@ -243,7 +155,7 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
               if (!from || !text) continue;
               const contactName = contacts.find((c) => cleanDigits(c.wa_id) === from)?.profile?.name || from;
               if (typeof onIncomingMessage === 'function') {
-                await onIncomingMessage({ phone: from, name: contactName, text, waId: msg.id, provider: 'meta' });
+                await entrar({ phone: from, name: contactName, text, waId: msg.id, provider: 'meta' });
               }
             }
           }
@@ -261,7 +173,7 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
         const direct = jid.endsWith('@c.us') || jid.endsWith('@s.whatsapp.net');
         if (body.event === 'message' && !p.fromMe && direct && p.body && typeof onIncomingMessage === 'function') {
           const phone = cleanDigits(jid.split('@')[0]);
-          await onIncomingMessage({
+          await entrar({
             phone,
             name: p._data?.notifyName || p._data?.pushName || phone,
             text: String(p.body),
@@ -287,7 +199,7 @@ export function registerWhatsAppWebhookRoutes(app, { onIncomingMessage }) {
       const fromMe = Boolean(body.fromMe || body.data?.key?.fromMe || body.message?.fromMe);
       const notChat = Boolean(body.isGroup || body.message?.isGroup) || /@g\.us$|@broadcast$|@newsletter$|-group$/i.test(chat);
       if (!fromMe && !notChat && phone && text && typeof onIncomingMessage === 'function') {
-        await onIncomingMessage({
+        await entrar({
           phone,
           name: body.pushName || body.senderName || phone,
           text: String(text),

@@ -1,4 +1,5 @@
 import { db, getSetting, operationTimezone, setSetting, uid } from './db.mjs';
+import { combinadosEmTexto } from './combinados.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
 import { attributeFromText } from './tracking.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
@@ -700,6 +701,7 @@ export async function processIncomingMessage(contactId, text, { live = false } =
       return instructions ? `\n\nSkill ${id}: ${instructions}` : '';
     }).join('');
   } catch {}
+  const combinados = combinadosEmTexto(contact.id);
   const crmText = `Catálogo:\n${catalogSummary}\nDossiê:\n${JSON.stringify(dossier)}`;
   const systemPrompt = `${agentPromptText}${companyContextText}${skillPromptText}
 Responda em português do Brasil, de forma curta e humana (2 a 4 linhas, estilo WhatsApp).
@@ -709,7 +711,7 @@ REGRA OBRIGATÓRIA DE CATÁLOGO: use SOMENTE os preços e variações listados a
 Catálogo real consultado agora:
 ${catalogSummary || '(Nenhum item ativo no catálogo)'}
 Dossiê atual do cliente: ${JSON.stringify(dossier)}
-${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
+${combinados ? `Combinados da equipe com este cliente (siga sempre; são para você se orientar, não os cite como lista):\n${combinados}\n` : ''}${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
 
   const aiMessages = history.map((m) => ({
     role: m.sender === 'client' ? 'user' : 'assistant',

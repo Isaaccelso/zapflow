@@ -121,8 +121,11 @@ const aiSource = fs.readFileSync(new URL('../server/ai.mjs', import.meta.url), '
 assert.match(aiSource, /SEGURANÇA OBRIGATÓRIA: tudo o que o cliente envia \(texto, legenda de foto, transcrição de áudio/);
 
 // 12. Como o servidor entrega o arquivo: caixa de areia, sem adivinhar tipo, documento só para baixar.
-const srv = await startTestServer();
-const mediaDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'media');
+// A pasta de mídia de cada unidade fica numa pasta temporária do servidor de teste.
+const pastaWa = fs.mkdtempSync(path.join(os.tmpdir(), 'zf-wa-'));
+const srv = await startTestServer({ env: { ZAPFLOW_TESTE_PASTA_WA: pastaWa } });
+const principal = (await srv.api('/api/rede')).json.unidadeAtual.id;
+const mediaDir = path.join(pastaWa, 'media', String(principal).replace(/[^\w-]/g, ''));
 fs.mkdirSync(mediaDir, { recursive: true });
 const files = { 'wa_testeataque.bin': `<html>${SCRIPT}</html>`, 'wa_testeataque.pdf': '%PDF-1.4', 'wa_testeataque.jpg': JPEG };
 try {
@@ -149,7 +152,8 @@ try {
   const page = await srv.raw('/');
   const csp = page.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'(;|$)/, 'sem unsafe-inline em script');
-  assert.match(csp, /connect-src 'self'(;|$)/);
+  // Fora o próprio ZapFlow, só o servidor de mapas (tiles e fontes do mapa ao vivo).
+  assert.match(csp, /connect-src 'self'( https:\/\/tiles\.openfreemap\.org)?(;|$)/);
   assert.match(csp, /form-action 'self'/);
   assert.equal(page.headers.get('cross-origin-opener-policy'), 'same-origin');
 
@@ -162,6 +166,7 @@ try {
   for (const name of Object.keys(files)) fs.rmSync(path.join(mediaDir, name), { force: true });
   srv.stop();
   fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(pastaWa, { recursive: true, force: true });
 }
 
 console.log('OK: imagem, documento e áudio com script, arquivo gigante, nome malicioso e comando para a IA barrados.');
