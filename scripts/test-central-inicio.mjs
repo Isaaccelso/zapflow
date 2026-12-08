@@ -32,7 +32,9 @@ try {
   const dono = await ok('/api/rede/inicio');
   assert.equal(dono.porHora.length, 24);
   assert.equal(dono.porHora.reduce((a, b) => a + b, 0), antes + 3, 'as 3 mensagens contam hoje');
-  assert.ok(dono.porHora[new Date().getHours()] >= 3, 'na hora de agora');
+  // A hora de agora no fuso da operação (Brasília), não no relógio da máquina (o GitHub roda em UTC).
+  const horaAgora = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
+  assert.ok(dono.porHora[horaAgora] >= 3, 'na hora de agora');
   assert.ok(!JSON.stringify(dono).includes('Oi!'), 'sem texto de mensagem');
   const minha = dono.unidades.find((u) => u.id === A);
   assert.ok(minha && minha.fechadoMesPassado !== null, 'o dono vê R$');
